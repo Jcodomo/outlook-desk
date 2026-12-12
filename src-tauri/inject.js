@@ -1,0 +1,544 @@
+// Claude panel injected into Outlook on the web.
+// Outlook enforces Trusted Types, so this file never uses innerHTML: DOM APIs and textContent only.
+(function () {
+  if (window.top !== window || window.__claudePanel) return;
+  window.__claudePanel = true;
+
+  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+
+  // ---------- Outlook DOM helpers ----------
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 40 && r.height > 20; };
+  let lastEditor = null;
+  let savedRange = null;
+
+  function editors() {
+    return [...document.querySelectorAll('div[contenteditable="true"]')]
+      .filter((el) => visible(el) && !el.closest('#claude-host'))
+      .filter((el) => /body|message/i.test(el.getAttribute('aria-label') || '') || el.getAttribute('role') === 'textbox');
+  }
+  function currentEditor() {
+    const list = editors();
+    if (lastEditor && list.includes(lastEditor)) return lastEditor;
+    return list.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || null;
+  }
+  document.addEventListener('focusin', (e) => {
+    const ed = e.target.closest && e.target.closest('div[contenteditable="true"]');
+    if (ed && !ed.closest('#claude-host')) lastEditor = ed;
+  }, true);
+  document.addEventListener('selectionchange', () => {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const r = sel.getRangeAt(0);
+    const ed = r.commonAncestorContainer.parentElement && r.commonAncestorContainer.parentElement.closest('div[contenteditable="true"]');
+    if (ed && !ed.closest('#claude-host')) { lastEditor = ed; savedRange = r.collapsed ? null : r.cloneRange(); }
+  });
+
+  // Where the user's own text ends: signature or quoted earlier mail.
+  function bodyBoundary(ed) {
+    return ed.querySelector('#Signature, [id$="_Signature"], [id="signature"], #appendonsend, #divRplyFwdMsg, hr');
+  }
+  function bodyRange(ed) {
+    const r = document.createRange();
+    r.setStart(ed, 0);
+    const stop = bodyBoundary(ed);
+    if (stop) r.setEndBefore(stop); else r.setEnd(ed, ed.childNodes.length);
+    return r;
+  }
+  function rangeText(r) {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-99999px;top:0;white-space:pre-wrap;width:800px';
+    box.appendChild(r.cloneContents());
+    document.body.appendChild(box);
+    const t = box.innerText;
+    box.remove();
+    return t.trim();
+  }
+  function threadText() {
+    const pane = document.querySelector('[aria-label="Reading Pane"], #ReadingPaneContainerId, [role="main"]') || document.body;
+    return pane.innerText.trim();
+  }
+  function insertInto(range, text) {
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const lines = text.split('\n');
+    lines.forEach((line, i) => {
+      if (i > 0) document.execCommand('insertParagraph');
+      if (line) document.execCommand('insertText', false, line);
+    });
+  }
+
+  // ---------- UI (shadow DOM so Outlook styles don't leak in) ----------
+  const host = document.createElement('div');
+  host.id = 'claude-host';
+  const root = host.attachShadow({ mode: 'open' });
+  const el = (tag, props, ...kids) => {
+    const n = document.createElement(tag);
+    Object.assign(n, props || {});
+    kids.forEach((k) => n.append(k));
+    return n;
+  };
+
+  const style = el('style');
+  style.textContent = `
+    :host{all:initial}
+    *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+    .fab{position:fixed;right:14px;bottom:14px;z-index:2147483646;width:28px;height:28px;border:0;border-radius:50%;padding:0;
+      background:transparent;color:#479ef5;font-size:18px;line-height:28px;cursor:pointer;opacity:.3;transition:opacity .15s,background .15s}
+    .fab:hover{opacity:.9;background:rgba(71,158,245,.12)}
+    .panel{position:fixed;right:18px;bottom:62px;z-index:2147483647;width:400px;max-height:78vh;overflow:auto;
+      background:#fff;color:#1f1f1f;border:1px solid #d6d6d6;border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);font-size:13px}
+    .panel[hidden]{display:none}
+    @media (prefers-color-scheme: dark){.panel{background:#252423;color:#f3f2f1;border-color:#484644}
+      textarea,input,select{background:#1b1a19!important;color:#f3f2f1!important;border-color:#605e5c!important}
+      button.p{background:#0f6cbd;border-color:#0f6cbd;color:#fff}.link{color:#479ef5}}
+    .row{display:flex;gap:6px;align-items:center;margin:6px 0}
+    .row > *{flex:1}
+    h3{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+    label{font-size:12px;opacity:.8}
+    select,input,textarea{width:100%;font-size:13px;padding:6px;border:1px solid #c8c6c4;border-radius:6px}
+    textarea{min-height:150px;resize:vertical}
+    button.b{border:1px solid rgba(128,128,128,.55);background:rgba(128,128,128,.14);color:inherit;border-radius:6px;padding:6px 8px;cursor:pointer;font-size:13px}
+    button.p{background:#0f6cbd;border-color:#0f6cbd;color:#fff}
+    button.b:disabled{opacity:.5;cursor:default}
+    .link{background:none;border:0;color:#0f6cbd;cursor:pointer;font-size:12px;padding:0}
+    .status{font-size:12px;min-height:16px;margin:4px 0}
+    .err{color:#c50f1f}
+    .hint{font-size:11px;opacity:.7}
+    .log{height:46vh;overflow:auto;border:1px solid rgba(128,128,128,.35);border-radius:6px;padding:6px;margin:6px 0}
+    .msg{white-space:pre-wrap;margin:6px 0;padding:6px 8px;border-radius:6px;font-size:13px;line-height:1.4}
+    .msg.u{background:rgba(71,158,245,.16);margin-left:30px}
+    .msg.a{background:rgba(128,128,128,.12)}
+    .msg.t{font-size:11px;opacity:.65;padding:0 8px;background:none}
+    .acts{display:flex;gap:6px;margin-top:4px}
+    .acts button{font-size:11px;padding:2px 8px}
+  `;
+
+  const fab = el('button', { className: 'fab', textContent: '✦', title: 'Claude (Ctrl+Shift+Space)' });
+  const panel = el('div', { className: 'panel', hidden: true });
+
+  // Main view
+  const toneSel = el('select');
+  const instr = el('input', { placeholder: 'Optional: what to say or change (e.g. "ask for the W2s by Friday")' });
+  const bRewrite = el('button', { className: 'b p', textContent: 'Rewrite in tone' });
+  const bDraft = el('button', { className: 'b', textContent: 'Draft reply' });
+  const bDirect = el('button', { className: 'b', textContent: 'More direct' });
+  const bVague = el('button', { className: 'b', textContent: 'More vague' });
+  const bRelaxed = el('button', { className: 'b', textContent: 'More relaxed' });
+  const bGrammar = el('button', { className: 'b', textContent: 'Fix grammar' });
+  const status = el('div', { className: 'status' });
+  const out = el('textarea', { placeholder: 'The result appears here. You can edit it before inserting.' });
+  const bInsert = el('button', { className: 'b p', textContent: 'Insert', disabled: true });
+  const bCopy = el('button', { className: 'b', textContent: 'Copy', disabled: true });
+  const bAgain = el('button', { className: 'b', textContent: 'Try again', disabled: true });
+  const gear = el('button', { className: 'link', textContent: 'Settings' });
+  const chatLink = el('button', { className: 'link', textContent: 'Chat', style: 'margin-right:12px' });
+  const mainView = el('div', {},
+    el('h3', {}, el('span', { textContent: 'Claude' }), el('span', {}, chatLink, gear)),
+    el('label', { textContent: 'Tone' }), toneSel,
+    el('div', { className: 'row' }, bRewrite, bGrammar, bDraft),
+    instr, status, out,
+    el('div', { className: 'row' }, bDirect, bVague, bRelaxed),
+    el('div', { className: 'row' }, bInsert, bCopy, bAgain),
+    el('div', { className: 'hint', textContent: 'Rewrite and Fix grammar use your selected text in the compose box, or the whole message above your signature. More direct / vague / relaxed adjust the result one step at a time; click again to go further. Nothing is sent: you always click Send yourself.' })
+  );
+
+  // Settings view
+  const backendSel = el('select');
+  const ccState = el('div', { className: 'hint' });
+  const keyIn = el('input', { type: 'password', placeholder: 'Paste a new key to replace the saved one', autocomplete: 'off' });
+  const keyState = el('div', { className: 'hint' });
+  const modelSel = el('select');
+  const defTone = el('select');
+  const bSave = el('button', { className: 'b p', textContent: 'Save' });
+  const bBack = el('button', { className: 'b', textContent: 'Back' });
+  const bGuide = el('button', { className: 'link', textContent: 'Edit tone guide (TONE.md)' });
+  const setStatus = el('div', { className: 'status' });
+  const settingsView = el('div', { hidden: true },
+    el('h3', {}, el('span', { textContent: 'Claude settings' })),
+    el('label', { textContent: 'Connection' }), backendSel, ccState,
+    el('label', { textContent: 'Anthropic API key (only for the API key connection; stored in Windows Credential Manager)' }), keyIn, keyState,
+    el('label', { textContent: 'Model' }), modelSel,
+    el('label', { textContent: 'Default tone' }), defTone,
+    el('div', { className: 'row' }, bGuide),
+    setStatus,
+    el('div', { className: 'row' }, bSave, bBack)
+  );
+  // Chat view
+  const log = el('div', { className: 'log' });
+  const chatIn = el('textarea', { placeholder: 'Ask about your email, e.g. "what do I still owe people today?", "summarize this thread", "find the Lapka lock emails"', style: 'min-height:60px' });
+  const bSend = el('button', { className: 'b p', textContent: 'Send' });
+  const bClear = el('button', { className: 'b', textContent: 'New chat' });
+  const writeLink = el('button', { className: 'link', textContent: 'Write' });
+  const chatView = el('div', { hidden: true },
+    el('h3', {}, el('span', { textContent: 'Claude chat' }), writeLink),
+    log, chatIn,
+    el('div', { className: 'row' }, bSend, bClear),
+    el('div', { className: 'hint', textContent: 'Claude can read the open email, list, search and open messages. It never sends, deletes or moves anything. Enter sends, Shift+Enter adds a line.' })
+  );
+  panel.append(mainView, settingsView, chatView);
+  root.append(style, fab, panel);
+
+  const fill = (sel, items, value) => {
+    sel.replaceChildren(...items.map(([v, label]) => el('option', { value: v, textContent: label })));
+    if (value) sel.value = value;
+  };
+
+  let state = null;
+  async function refresh() {
+    state = await invoke('claude_state');
+    fill(toneSel, state.tones, toneSel.value || state.settings.tone);
+    fill(defTone, state.tones, state.settings.tone);
+    fill(modelSel, state.models.map((m) => [m, m]), state.settings.model);
+    fill(backendSel, [['claude_code', 'My Claude plan (Claude Code, no API key)'], ['api', 'Anthropic API key']], state.settings.backend);
+    ccState.textContent = state.claude_code ? 'Claude Code found on this PC.' : 'Claude Code not found: install it and run `claude` once to sign in.';
+    keyState.textContent = state.has_key ? 'A key is saved.' : 'No key saved yet.';
+  }
+
+  function showSettings(on) { settingsView.hidden = !on; mainView.hidden = on; if (typeof chatView !== 'undefined') chatView.hidden = true; }
+  function say(node, msg, isErr) { node.textContent = msg; node.className = 'status' + (isErr ? ' err' : ''); }
+
+  // ---------- Actions ----------
+  let last = null; // { action, range, ed }
+  async function run(action) {
+    if (!state) await refresh();
+    if (state.settings.backend === 'api' && !state.has_key) { showSettings(true); say(setStatus, 'Add your API key, or switch the connection to your Claude plan.', true); return; }
+    if (state.settings.backend !== 'api' && !state.claude_code) { showSettings(true); say(setStatus, 'Claude Code is not installed or not on PATH on this PC.', true); return; }
+    const ed = currentEditor();
+    let text, range = null;
+    const adjust = action.startsWith('more_');
+    if (adjust && out.value.trim() && last) {
+      text = out.value;
+      range = last.range; // insert still replaces the original text
+    } else if (action === 'draft') {
+      text = threadText();
+      if (ed) { range = document.createRange(); range.setStart(ed, 0); range.collapse(true); }
+    } else {
+      if (!ed) { say(status, 'Open a reply or new message first, then try again.', true); return; }
+      if (savedRange && ed.contains(savedRange.commonAncestorContainer)) range = savedRange.cloneRange();
+      else range = bodyRange(ed);
+      text = rangeText(range);
+      if (!text) { say(status, 'The message is empty. Type something first.', true); return; }
+    }
+    last = { action, range, ed: (adjust && last && out.value.trim()) ? last.ed : ed };
+    [bDraft, bRewrite, bGrammar, bDirect, bVague, bRelaxed, bInsert, bCopy, bAgain].forEach((b) => (b.disabled = true));
+    say(status, action === 'grammar' ? 'Fixing grammar…' : action === 'rewrite' ? 'Rewriting…' : adjust ? 'Adjusting…' : 'Drafting…');
+    try {
+      out.value = await invoke('claude_run', { action, tone: toneSel.value, text, instruction: instr.value });
+      say(status, ed ? 'Done. Review it, then Insert.' : 'Done. Click Reply in Outlook, then Insert, or Copy it.');
+      bInsert.disabled = false; bCopy.disabled = false;
+    } catch (e) {
+      say(status, String(e), true);
+    } finally {
+      [bDraft, bRewrite, bGrammar, bDirect, bVague, bRelaxed].forEach((b) => (b.disabled = false));
+      bAgain.disabled = false;
+    }
+  }
+
+  bDraft.onclick = () => run('draft');
+  bRewrite.onclick = () => run('rewrite');
+  bGrammar.onclick = () => run('grammar');
+  bDirect.onclick = () => run('more_direct');
+  bVague.onclick = () => run('more_vague');
+  bRelaxed.onclick = () => run('more_relaxed');
+  bAgain.onclick = () => last && run(last.action);
+  bCopy.onclick = async () => { await navigator.clipboard.writeText(out.value); say(status, 'Copied.'); };
+  bInsert.onclick = () => {
+    let ed = last && last.ed && document.contains(last.ed) ? last.ed : currentEditor();
+    if (!ed) { say(status, 'Open a reply or new message first.', true); return; }
+    let range = last && last.range && last.ed === ed ? last.range : null;
+    if (!range) { range = document.createRange(); range.setStart(ed, 0); range.collapse(true); }
+    ed.focus();
+    insertInto(range, out.value);
+    savedRange = null;
+    say(status, 'Inserted. Nothing has been sent.');
+  };
+
+  // ---------- Chat with mailbox tools ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cap = (t, n) => (t.length > n ? t.slice(0, n) + '\n[…trimmed]' : t);
+  let lastList = [];
+  function listMessages() {
+    lastList = [...document.querySelectorAll('[role="listbox"] [role="option"]')].filter(visible);
+    if (!lastList.length) return 'No messages are visible in the message list.';
+    return lastList.slice(0, 40).map((o, i) => (i + 1) + '. ' + o.innerText.replace(/\s*\n\s*/g, ' | ').slice(0, 300)).join('\n');
+  }
+  async function runTool(t) {
+    switch (t.name) {
+      case 'read_open_email': {
+        const txt = threadText();
+        return cap(txt || 'No email is open.', 20000);
+      }
+      case 'list_messages': return listMessages();
+      case 'search': {
+        const box = document.querySelector('#topSearchInput, input[aria-label^="Search"], input[placeholder^="Search"]');
+        if (!box) return 'Could not find the Outlook search box.';
+        box.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, String(t.query || ''));
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(300);
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        await sleep(3500);
+        return 'Search results for "' + t.query + '":\n' + listMessages();
+      }
+      case 'open_message': {
+        const o = lastList[(t.index | 0) - 1];
+        if (!o || !document.contains(o)) return 'That message is no longer in the list; list or search again.';
+        o.click();
+        await sleep(2500);
+        return cap(threadText(), 20000);
+      }
+      case 'open_folder': {
+        const want = String(t.folder || '').toLowerCase();
+        const f = [...document.querySelectorAll('[role="treeitem"]')].find((n) => (n.innerText.split('\n')[0] || '').trim().toLowerCase() === want);
+        if (!f) return 'Folder not found: ' + t.folder;
+        (f.querySelector('[role="link"], span') || f).click();
+        await sleep(2500);
+        return 'Folder ' + t.folder + ':\n' + listMessages();
+      }
+      default: return 'Unknown tool: ' + t.name;
+    }
+  }
+  const toolLabel = (t) => ({ read_open_email: 'Reading the open email', list_messages: 'Looking at the message list', search: 'Searching "' + t.query + '"', open_message: 'Opening message ' + t.index, open_folder: 'Opening ' + t.folder }[t.name] || t.name);
+
+  let transcript = [];
+  function addMsg(kind, text) {
+    const m = el('div', { className: 'msg ' + kind, textContent: text });
+    if (kind === 'a') {
+      const c = el('button', { className: 'b', textContent: 'Copy' });
+      c.onclick = () => navigator.clipboard.writeText(text);
+      const ins = el('button', { className: 'b', textContent: 'Insert in reply' });
+      ins.onclick = () => {
+        const ed = currentEditor();
+        if (!ed) { ins.textContent = 'Open a reply first'; return; }
+        const r = document.createRange(); r.setStart(ed, 0); r.collapse(true);
+        ed.focus(); insertInto(r, text); ins.textContent = 'Inserted';
+      };
+      m.append(el('div', { className: 'acts' }, c, ins));
+    }
+    log.append(m);
+    log.scrollTop = log.scrollHeight;
+  }
+  let chatBusy = false;
+  async function sendChat() {
+    const q = chatIn.value.trim();
+    if (!q || chatBusy) return;
+    if (!state) await refresh();
+    if (state.settings.backend === 'api' && !state.has_key) { addMsg('t', 'Add an API key in Settings, or switch to your Claude plan.'); return; }
+    chatBusy = true; bSend.disabled = true; chatIn.value = '';
+    addMsg('u', q);
+    transcript.push('User: ' + q);
+    try {
+      for (let step = 0; step < 9; step++) {
+        addMsg('t', step ? 'Thinking…' : 'Claude is thinking…');
+        const reply = (await invoke('claude_chat', { transcript: transcript.join('\n\n') })).trim();
+        log.lastChild.remove();
+        const m = reply.match(/^TOOL\s*(\{[\s\S]*\})\s*$/);
+        if (!m) { transcript.push('Assistant: ' + reply); addMsg('a', reply); break; }
+        let tool;
+        try { tool = JSON.parse(m[1]); } catch (_) { transcript.push('Assistant: ' + reply, 'Tool result: invalid JSON, try again.'); continue; }
+        addMsg('t', '› ' + toolLabel(tool) + '…');
+        const result = await runTool(tool);
+        transcript.push('Assistant: ' + reply, 'Tool result (' + tool.name + '):\n' + result);
+        if (step === 8) addMsg('t', 'Stopped after 8 steps. Ask a narrower question.');
+      }
+    } catch (e) {
+      addMsg('t', String(e));
+    } finally {
+      chatBusy = false; bSend.disabled = false; chatIn.focus();
+    }
+  }
+  bSend.onclick = sendChat;
+  chatIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } });
+  bClear.onclick = () => { transcript = []; log.replaceChildren(); };
+  const showChat = (on) => { chatView.hidden = !on; mainView.hidden = on; settingsView.hidden = true; if (on) chatIn.focus(); };
+  chatLink.onclick = () => showChat(true);
+  writeLink.onclick = () => showChat(false);
+
+  gear.onclick = async () => { await refresh(); showSettings(true); say(setStatus, ''); };
+  bBack.onclick = () => showSettings(false);
+  bGuide.onclick = async () => {
+    try { const p = await invoke('claude_open_tone_folder'); say(setStatus, 'Edit ' + p + ', then save it. Changes apply to the next request.'); }
+    catch (e) { say(setStatus, String(e), true); }
+  };
+  bSave.onclick = async () => {
+    try {
+      await invoke('claude_save_settings', { model: modelSel.value, tone: defTone.value, backend: backendSel.value, apiKey: keyIn.value || null });
+      keyIn.value = '';
+      await refresh();
+      toneSel.value = defTone.value;
+      say(setStatus, 'Saved.');
+    } catch (e) { say(setStatus, String(e), true); }
+  };
+
+  const toggle = async () => {
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) { try { await refresh(); } catch (e) { say(status, String(e), true); } }
+  };
+  // Keep the compose selection when clicking the button.
+  fab.addEventListener('mousedown', (e) => e.preventDefault());
+  fab.onclick = toggle;
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && e.code === 'Space') { e.preventDefault(); toggle(); }
+  }, true);
+
+  // ---------- Quick menu on selected text (Outlook's own right-click menu is untouched) ----------
+  const qStyle = el('style');
+  qStyle.textContent = `
+    .chip{position:fixed;z-index:2147483647;border:1px solid rgba(71,158,245,.35);border-radius:50%;width:22px;height:22px;padding:0;
+      background:rgba(71,158,245,.12);color:#479ef5;font-size:13px;line-height:20px;cursor:pointer;opacity:.6;backdrop-filter:blur(6px)}
+    .chip:hover{opacity:1;background:rgba(71,158,245,.25)}
+    .chip[hidden],.qm[hidden],.toast[hidden]{display:none}
+    .qm{position:fixed;z-index:2147483647;width:250px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;
+      padding:6px;box-shadow:0 8px 24px rgba(15,60,110,.22);font-size:13px;backdrop-filter:blur(14px) saturate(1.3)}
+    @media (prefers-color-scheme: dark){.qm{background:rgba(16,38,64,.72);color:#e3efff;border-color:rgba(71,158,245,.4)}}
+    .qi{display:block;width:100%;text-align:left;border:0;background:none;color:inherit;padding:6px 8px;border-radius:5px;cursor:pointer;font-size:13px}
+    .qi:hover,.qs:hover{background:rgba(71,158,245,.2)}
+    .qrow{display:flex;align-items:center;gap:4px;padding:2px 8px}
+    .qrow span{flex:1;opacity:.85}
+    .qs{border:1px solid rgba(71,158,245,.45);background:none;color:inherit;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:12px}
+    .qsep{height:1px;background:rgba(71,158,245,.3);margin:4px 0}
+    .qhead{font-size:11px;opacity:.65;padding:4px 8px 2px}
+    .toast{position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);background:#323130;color:#fff;
+      padding:7px 14px;border-radius:6px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+  `;
+  const chip = el('button', { className: 'chip', textContent: '✦', title: 'Claude: rewrite, adjust or fix this text', hidden: true });
+  const qm = el('div', { className: 'qm', hidden: true });
+  const toast = el('div', { className: 'toast', hidden: true });
+  root.append(qStyle, chip, qm, toast);
+
+  let qRange = null, qEditor = null, toastTimer = null;
+  const showToast = (msg, ms) => {
+    toast.textContent = msg; toast.hidden = false;
+    clearTimeout(toastTimer);
+    if (ms) toastTimer = setTimeout(() => (toast.hidden = true), ms);
+  };
+  const hideQuick = () => { chip.hidden = true; qm.hidden = true; };
+
+  async function quick(action, tone) {
+    hideQuick();
+    if (!qRange || !qEditor) return;
+    if (!state) await refresh();
+    if (state.settings.backend === 'api' && !state.has_key) { showToast('Add an API key in Claude Settings, or switch to your Claude plan.', 4000); return; }
+    const range = qRange.cloneRange(), ed = qEditor;
+    const text = rangeText(range);
+    if (!text) return;
+    showToast('Claude is working…');
+    try {
+      const result = await invoke('claude_run', { action, tone: tone || toneSel.value || state.settings.tone, text, instruction: '' });
+      if (!document.contains(ed)) { await navigator.clipboard.writeText(result); showToast('The message closed, so the result was copied instead.', 4000); return; }
+      ed.focus();
+      insertInto(range, result);
+      showToast('Done. Press Ctrl+Z to undo.', 3000);
+    } catch (e) {
+      showToast(String(e), 5000);
+    }
+  }
+
+  const item = (label, fn) => { const b = el('button', { className: 'qi', textContent: label }); b.onclick = fn; return b; };
+  const pair = (label, more, less, moreLabel, lessLabel) => {
+    const m = el('button', { className: 'qs', textContent: moreLabel || 'More' }); m.onclick = () => quick(more);
+    const l = el('button', { className: 'qs', textContent: lessLabel || 'Less' }); l.onclick = () => quick(less);
+    return el('div', { className: 'qrow' }, el('span', { textContent: label }), m, l);
+  };
+  const toneList = el('div', { hidden: true });
+  function buildMenu() {
+    const tones = (state && state.tones) || [];
+    toneList.replaceChildren(...tones.map(([id, label]) => item('   ' + label, () => quick('rewrite', id))));
+    const toneToggle = item('Change tone ▸', () => { toneList.hidden = !toneList.hidden; });
+    qm.replaceChildren(
+      item('Rewrite in tone', () => quick('rewrite')),
+      item('Fix grammar', () => quick('grammar')),
+      el('div', { className: 'qsep' }),
+      pair('Direct', 'more_direct', 'less_direct'),
+      pair('Vague', 'more_vague', 'less_vague'),
+      pair('Relaxed', 'more_relaxed', 'less_relaxed'),
+      pair('Length', 'more_short', 'more_long', 'Shorter', 'Longer'),
+      el('div', { className: 'qsep' }),
+      toneToggle, toneList
+    );
+    toneList.hidden = true;
+  }
+  // Keep the text selection when clicking anything in the quick menu.
+  [chip, qm].forEach((n) => n.addEventListener('mousedown', (e) => e.preventDefault()));
+  chip.onclick = async () => {
+    if (!state) { try { await refresh(); } catch (e) { showToast(String(e), 4000); return; } }
+    buildMenu();
+    const r = chip.getBoundingClientRect();
+    qm.hidden = false;
+    const h = qm.offsetHeight, w = qm.offsetWidth;
+    qm.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    qm.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + 'px';
+  };
+
+  function checkSelection() {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) { if (qm.hidden) chip.hidden = true; return; }
+    const r = sel.getRangeAt(0);
+    const node = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+    const ed = node && node.closest('div[contenteditable="true"]');
+    if (!ed || ed.closest('#claude-host') || !editors().includes(ed) || !r.toString().trim()) { if (qm.hidden) chip.hidden = true; return; }
+    qRange = r.cloneRange(); qEditor = ed;
+    const rect = r.getBoundingClientRect();
+    chip.style.left = Math.min(rect.right + 4, innerWidth - 40) + 'px';
+    chip.style.top = Math.max(4, rect.top - 26) + 'px';
+    qm.hidden = true;
+    chip.hidden = false;
+  }
+  document.addEventListener('mouseup', (e) => { if (!host.contains(e.target)) setTimeout(checkSelection, 0); }, true);
+  document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift' || (e.ctrlKey && e.key === 'a')) setTimeout(checkSelection, 0); }, true);
+  document.addEventListener('mousedown', (e) => { if (!e.composedPath().includes(host)) hideQuick(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideQuick(); }, true);
+  document.addEventListener('scroll', () => hideQuick(), true);
+
+  // ---------- Replace Outlook's Copilot buttons with a muted Claude button ----------
+  async function askChat(prompt) {
+    panel.hidden = false;
+    try { await refresh(); } catch (_) {}
+    showChat(true);
+    chatIn.value = prompt;
+    sendChat();
+  }
+  function openClaudeMenu(anchor) {
+    hideQuick();
+    qm.replaceChildren(
+      el('div', { className: 'qhead', textContent: 'Claude' }),
+      item('Summarize this email', () => { hideQuick(); askChat('Summarize the open email or thread: the key points, what is being asked of me, deadlines, and any amounts or dates. Keep it short.'); }),
+      item('List action items', () => { hideQuick(); askChat('Read the open email or thread and list my action items with owners and deadlines.'); }),
+      item('Draft a reply', () => { hideQuick(); askChat('Read the open email and draft a reply from me in the C tone.'); }),
+      item('Open chat', () => { hideQuick(); panel.hidden = false; showChat(true); })
+    );
+    const r = anchor.getBoundingClientRect();
+    qm.hidden = false;
+    qm.style.left = Math.max(8, Math.min(r.left, innerWidth - qm.offsetWidth - 8)) + 'px';
+    qm.style.top = (r.bottom + 4) + 'px';
+  }
+  function swapCopilot() {
+    const isCopilot = (b) => /copilot/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '').trim().slice(0, 40));
+    const found = [...document.querySelectorAll('button, [role="button"], [role="menuitem"]')]
+      .filter((b) => !b.closest('#claude-host') && !b.dataset.claude && isCopilot(b));
+    found.forEach((b) => {
+      if (b.dataset.claudeHidden) return;
+      b.dataset.claudeHidden = '1';
+      const mine = document.createElement('button');
+      mine.dataset.claude = '1';
+      mine.type = 'button';
+      mine.title = 'Claude: summarize, action items, draft a reply, chat';
+      mine.textContent = '✦ Claude';
+      mine.style.cssText = 'display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:#5b86b5;opacity:.7;' +
+        'font:inherit;font-size:13px;padding:4px 8px;border-radius:4px;cursor:pointer';
+      mine.onmouseenter = () => { mine.style.opacity = '1'; mine.style.background = 'rgba(71,158,245,.12)'; };
+      mine.onmouseleave = () => { mine.style.opacity = '.7'; mine.style.background = 'transparent'; };
+      mine.addEventListener('mousedown', (e) => e.preventDefault());
+      mine.onclick = (e) => { e.stopPropagation(); openClaudeMenu(mine); };
+      b.style.display = 'none';
+      b.insertAdjacentElement('afterend', mine);
+    });
+  }
+  setInterval(swapCopilot, 1500);
+
+  const mount = () => { if (document.body && !document.getElementById('claude-host')) document.body.appendChild(host); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  // Outlook re-renders its root occasionally; make sure the button stays.
+  setInterval(mount, 3000);
+})();
