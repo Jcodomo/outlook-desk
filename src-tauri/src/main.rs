@@ -58,6 +58,7 @@ fn key_entry() -> Result<keyring::Entry, String> {
 struct UiState {
     has_key: bool,
     claude_code: bool,
+    signed_in: bool,
     settings: Settings,
     tones: Vec<(String, String)>,
     models: Vec<String>,
@@ -68,6 +69,7 @@ fn claude_state(app: AppHandle) -> UiState {
     UiState {
         has_key: key_entry().and_then(|e| e.get_password().map_err(|e| e.to_string())).is_ok(),
         claude_code: claude_code::available(&config_dir(&app)),
+        signed_in: claude_code::signed_in(&config_dir(&app)),
         settings: load_settings(&app),
         tones: claude::TONES.iter().map(|t| (t.0.to_string(), t.1.to_string())).collect(),
         models: vec!["claude-opus-5-5".into(), "claude-sonnet-5-5".into(), "claude-haiku-5-5".into()],
@@ -141,10 +143,15 @@ async fn claude_chat(app: AppHandle, transcript: String) -> Result<String, Strin
     }
 }
 
+#[tauri::command]
+fn claude_connect(install: bool) -> Result<(), String> {
+    claude_code::connect(install)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![claude_state, claude_save_settings, claude_run, claude_chat, claude_open_tone_folder])
+        .invoke_handler(tauri::generate_handler![claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder])
         .setup(|app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(OUTLOOK_URL.parse().unwrap()))
                 .title("Outlook")

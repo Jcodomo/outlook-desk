@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the claude_chat command without any pre-configured scope."
         },
         {
+          "description": "Enables the claude_connect command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-claude-connect",
+          "markdownDescription": "Enables the claude_connect command without any pre-configured scope."
+        },
+        {
           "description": "Enables the claude_open_tone_folder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-claude-open-tone-folder",
@@ -211,6 +217,12 @@
           "type": "string",
           "const": "deny-claude-chat",
           "markdownDescription": "Denies the claude_chat command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the claude_connect command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-claude-connect",
+          "markdownDescription": "Denies the claude_connect command without any pre-configured scope."
         },
         {
           "description": "Denies the claude_open_tone_folder command without any pre-configured scope.",

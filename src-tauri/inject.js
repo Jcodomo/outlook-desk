@@ -371,9 +371,52 @@
     } catch (e) { say(setStatus, String(e), true); }
   };
 
+  // ---------- Connect Claude popup (install + sign in on any PC) ----------
+  const cTitle = el('div', { style: 'font-weight:600;font-size:14px;margin-bottom:6px' });
+  const cText = el('div', { className: 'hint', style: 'font-size:12px;opacity:.85;margin-bottom:10px' });
+  const cGo = el('button', { className: 'b p' });
+  const cCheck = el('button', { className: 'b', textContent: 'Check again' });
+  const cApi = el('button', { className: 'link', textContent: 'Use an API key instead' });
+  const connectView = el('div', { hidden: true },
+    el('h3', {}, el('span', { textContent: 'Connect Claude' })),
+    cTitle, cText, el('div', { className: 'row' }, cGo, cCheck), el('div', { style: 'margin-top:8px' }, cApi));
+  panel.append(connectView);
+  function needsConnect() {
+    return state && state.settings.backend !== 'api' && !(state.claude_code && state.signed_in);
+  }
+  function showConnect(on) {
+    connectView.hidden = !on;
+    if (on) { mainView.hidden = true; settingsView.hidden = true; chatView.hidden = true; }
+    else if (mainView.hidden && settingsView.hidden && chatView.hidden) mainView.hidden = false;
+    if (!on) return;
+    const install = !state.claude_code;
+    cTitle.textContent = install ? 'Claude isn\u2019t set up on this PC yet' : 'Sign in to Claude';
+    cText.textContent = install
+      ? 'Click below. A window installs Claude Code, then your browser opens to sign in with your Claude account. Takes about a minute.'
+      : 'Click below and your browser opens to sign in with your Claude account. Come back and click Check again.';
+    cGo.textContent = install ? 'Install and sign in' : 'Sign in';
+    cGo.onclick = async () => {
+      cGo.disabled = true;
+      try { await invoke('claude_connect', { install }); cText.textContent = 'Finish in the window and browser that opened, then click Check again.'; }
+      catch (e) { cText.textContent = String(e); }
+      cGo.disabled = false;
+    };
+  }
+  cCheck.onclick = async () => {
+    cCheck.disabled = true; cCheck.textContent = 'Checking…';
+    try { await refresh(); } catch (_) {}
+    cCheck.disabled = false; cCheck.textContent = 'Check again';
+    if (needsConnect()) { showConnect(true); cText.textContent = 'Not connected yet. ' + cText.textContent; }
+    else showConnect(false);
+  };
+  cApi.onclick = () => { showConnect(false); showSettings(true); };
+
   const toggle = async () => {
     panel.hidden = !panel.hidden;
-    if (!panel.hidden) { try { await refresh(); } catch (e) { say(status, String(e), true); } }
+    if (!panel.hidden) {
+      try { await refresh(); } catch (e) { say(status, String(e), true); }
+      showConnect(needsConnect());
+    }
   };
   // Keep the compose selection when clicking the button.
   fab.addEventListener('mousedown', (e) => e.preventDefault());

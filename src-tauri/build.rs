@@ -6,6 +6,7 @@ fn main() {
             "claude_save_settings",
             "claude_run",
             "claude_chat",
+            "claude_connect",
             "claude_open_tone_folder",
         ]),
     ))

@@ -18,6 +18,7 @@
     "allow-claude-save-settings",
     "allow-claude-run",
     "allow-claude-open-tone-folder",
-    "allow-claude-chat"
+    "allow-claude-chat",
+    "allow-claude-connect"
   ]
 }
