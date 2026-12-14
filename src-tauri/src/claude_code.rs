@@ -3,7 +3,7 @@
 //! and signed in once (`claude` then `/login`).
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[cfg(windows)]
@@ -16,16 +16,36 @@ fn alias(model: &str) -> &'static str {
     if model.contains("haiku") { "haiku" } else if model.contains("sonnet") { "sonnet" } else { "opus" }
 }
 
-/// The native installer puts claude.exe here; an app started before the install won't see it on PATH.
-fn native_exe() -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("claude.exe");
-    p.exists().then_some(p)
+/// Finds Claude Code without relying on PATH (an app started from the Start menu often lacks
+/// the npm folder). Order: `claude-path.txt` in the app's config folder or OUTLOOK_CLAUDE_PATH,
+/// the native installer's claude.exe, then the npm shim claude.cmd.
+pub fn find(work_dir: &Path) -> Option<PathBuf> {
+    let custom = std::fs::read_to_string(work_dir.join("claude-path.txt")).ok()
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("OUTLOOK_CLAUDE_PATH").ok());
+    if let Some(p) = custom.map(PathBuf::from).filter(|p| p.exists()) { return Some(p); }
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let candidates = [
+        home.as_ref().map(|h| h.join(".local").join("bin").join("claude.exe")),
+        appdata.as_ref().map(|a| a.join("npm").join("claude.cmd")),
+        home.as_ref().map(|h| h.join("AppData").join("Roaming").join("npm").join("claude.cmd")),
+    ];
+    candidates.into_iter().flatten().find(|p| p.exists())
 }
 
 fn command(work_dir: &Path) -> Command {
     #[cfg(windows)]
-    if let Some(exe) = native_exe() {
-        let mut c = Command::new(exe);
+    if let Some(exe) = find(work_dir) {
+        let is_cmd = exe.extension().map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat")).unwrap_or(false);
+        let mut c = if is_cmd {
+            let mut c = Command::new("cmd");
+            c.arg("/D").arg("/C").arg(&exe);
+            c
+        } else {
+            Command::new(&exe)
+        };
         c.creation_flags(CREATE_NO_WINDOW).current_dir(work_dir);
         return c;
     }
@@ -56,12 +76,14 @@ pub fn signed_in(work_dir: &Path) -> bool {
 }
 
 /// Opens a visible PowerShell window that installs Claude Code if needed, then signs in (browser).
-pub fn connect(install: bool) -> Result<(), String> {
+pub fn connect(work_dir: &Path, install: bool) -> Result<(), String> {
     let mut script = String::from("$host.UI.RawUI.WindowTitle = 'Connect Claude'; Write-Host 'Connecting Claude to Outlook...' -ForegroundColor Cyan; ");
     if install {
         script.push_str("irm https://claude.ai/install.ps1 | iex; ");
     }
-    script.push_str("$c = Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'; if (-not (Test-Path $c)) { $c = 'claude' }; & $c auth login; ");
+    let known = if install { None } else { find(work_dir) };
+    let found = known.map(|p| p.display().to_string().replace('\'', "''")).unwrap_or_default();
+    script.push_str(&format!("$c = '{found}'; if (-not $c -or -not (Test-Path $c)) {{ $c = Join-Path $env:USERPROFILE '.local\\bin\\claude.exe' }}; if (-not (Test-Path $c)) {{ $c = Join-Path $env:APPDATA 'npm\\claude.cmd' }}; if (-not (Test-Path $c)) {{ $c = 'claude' }}; & $c auth login; "));
     script.push_str("Write-Host ''; Write-Host 'Done. Go back to Outlook and click Check again. You can close this window.' -ForegroundColor Green; Read-Host 'Press Enter to close'");
     Command::new("powershell")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
@@ -87,7 +109,9 @@ pub fn call(work_dir: &Path, model: &str, system: &str, user: &str) -> Result<St
     let stdout = String::from_utf8_lossy(&out.stdout);
     let v: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|_| {
         let err = String::from_utf8_lossy(&out.stderr);
-        if err.to_lowercase().contains("login") || stdout.to_lowercase().contains("login") {
+        if err.contains("is not recognized") || find(work_dir).is_none() {
+            "Claude Code not installed on this PC. Click the \u{2726} button and choose Install and sign in.".to_string()
+        } else if err.to_lowercase().contains("login") || stdout.to_lowercase().contains("login") {
             "Claude Code isn't signed in on this PC. Open a terminal, run `claude`, and sign in.".to_string()
         } else {
             format!("Claude Code failed: {}", err.trim().chars().take(300).collect::<String>())

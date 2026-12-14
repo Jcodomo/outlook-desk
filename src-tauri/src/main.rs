@@ -144,8 +144,8 @@ async fn claude_chat(app: AppHandle, transcript: String) -> Result<String, Strin
 }
 
 #[tauri::command]
-fn claude_connect(install: bool) -> Result<(), String> {
-    claude_code::connect(install)
+fn claude_connect(app: AppHandle, install: bool) -> Result<(), String> {
+    claude_code::connect(&config_dir(&app), install)
 }
 
 fn main() {

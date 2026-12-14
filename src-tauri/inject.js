@@ -390,7 +390,7 @@
     else if (mainView.hidden && settingsView.hidden && chatView.hidden) mainView.hidden = false;
     if (!on) return;
     const install = !state.claude_code;
-    cTitle.textContent = install ? 'Claude isn\u2019t set up on this PC yet' : 'Sign in to Claude';
+    cTitle.textContent = install ? 'Claude Code not installed' : 'Sign in to Claude';
     cText.textContent = install
       ? 'Click below. A window installs Claude Code, then your browser opens to sign in with your Claude account. Takes about a minute.'
       : 'Click below and your browser opens to sign in with your Claude account. Come back and click Check again.';
@@ -538,6 +538,7 @@
   async function askChat(prompt) {
     panel.hidden = false;
     try { await refresh(); } catch (_) {}
+    if (needsConnect()) { showConnect(true); return; }
     showChat(true);
     chatIn.value = prompt;
     sendChat();
