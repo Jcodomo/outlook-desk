@@ -151,6 +151,8 @@ fn main() {
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(800.0, 500.0)
                 .initialization_script(INJECT_JS)
+                // Let Outlook handle dropped files itself (attachments), like in a browser.
+                .disable_drag_drop_handler()
                 .build()?;
             #[cfg(target_os = "windows")]
             {
