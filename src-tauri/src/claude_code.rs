@@ -29,10 +29,18 @@ pub fn find(work_dir: &Path) -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let candidates = [
         home.as_ref().map(|h| h.join(".local").join("bin").join("claude.exe")),
+        appdata.as_ref().map(|a| a.join("npm").join("node_modules").join("@anthropic-ai").join("claude-code").join("bin").join("claude.exe")),
         appdata.as_ref().map(|a| a.join("npm").join("claude.cmd")),
         home.as_ref().map(|h| h.join("AppData").join("Roaming").join("npm").join("claude.cmd")),
     ];
-    candidates.into_iter().flatten().find(|p| p.exists())
+    let found = candidates.into_iter().flatten().find(|p| p.exists()).or_else(|| {
+        // Last resort: ask Windows where `claude` is, using the user's saved PATH.
+        let out = Command::new("where.exe").arg("claude").creation_flags(CREATE_NO_WINDOW).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().map(|l| PathBuf::from(l.trim()))
+            .find(|p| p.exists() && p.extension().map(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("cmd")).unwrap_or(false))
+    });
+    let _ = std::fs::write(work_dir.join("claude-found.txt"), format!("{:?}", found));
+    found
 }
 
 fn command(work_dir: &Path) -> Command {
