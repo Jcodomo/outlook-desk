@@ -8,6 +8,12 @@ fn main() {
             "claude_chat",
             "claude_connect",
             "claude_open_tone_folder",
+            "tabs_get",
+            "tab_select",
+            "tab_close",
+            "tab_new",
+            "instance_mode_get",
+            "instance_mode_set",
         ]),
     ))
     .expect("failed to run tauri-build");

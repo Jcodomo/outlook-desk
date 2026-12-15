@@ -213,6 +213,42 @@
           "markdownDescription": "Enables the claude_state command without any pre-configured scope."
         },
         {
+          "description": "Enables the instance_mode_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-instance-mode-get",
+          "markdownDescription": "Enables the instance_mode_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the instance_mode_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-instance-mode-set",
+          "markdownDescription": "Enables the instance_mode_set command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tab_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tab-close",
+          "markdownDescription": "Enables the tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tab_new command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tab-new",
+          "markdownDescription": "Enables the tab_new command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tab_select command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tab-select",
+          "markdownDescription": "Enables the tab_select command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tabs_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tabs-get",
+          "markdownDescription": "Enables the tabs_get command without any pre-configured scope."
+        },
+        {
           "description": "Denies the claude_chat command without any pre-configured scope.",
           "type": "string",
           "const": "deny-claude-chat",
@@ -247,6 +283,42 @@
           "type": "string",
           "const": "deny-claude-state",
           "markdownDescription": "Denies the claude_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the instance_mode_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-instance-mode-get",
+          "markdownDescription": "Denies the instance_mode_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the instance_mode_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-instance-mode-set",
+          "markdownDescription": "Denies the instance_mode_set command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tab_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tab-close",
+          "markdownDescription": "Denies the tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tab_new command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tab-new",
+          "markdownDescription": "Denies the tab_new command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tab_select command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tab-select",
+          "markdownDescription": "Denies the tab_select command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tabs_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tabs-get",
+          "markdownDescription": "Denies the tabs_get command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

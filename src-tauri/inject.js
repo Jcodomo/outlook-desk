@@ -1,7 +1,7 @@
 // Claude panel injected into Outlook on the web.
 // Outlook enforces Trusted Types, so this file never uses innerHTML: DOM APIs and textContent only.
 (function () {
-  if (window.top !== window || window.__claudePanel) return;
+  if (window.top !== window || window.__claudePanel || !/(^|\.)outlook\.(office|office365|live|cloud)\./.test(location.hostname + '.')) return;
   window.__claudePanel = true;
 
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});

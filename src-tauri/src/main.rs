@@ -2,14 +2,17 @@
 
 mod claude;
 mod claude_code;
+mod tabs;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl, WindowEvent};
 
 const OUTLOOK_URL: &str = "https://outlook.office.com/mail/";
 const KEYRING_SERVICE: &str = "outlook-desk-claude";
 const KEYRING_USER: &str = "anthropic-api-key";
+const ONEDRIVE_URL: &str = "https://onedrive.live.com/";
+const IDENTIFIER: &str = "com.jcodomo.outlook-desk";
 const DEFAULT_GUIDE: &str = include_str!("../../TONE.md");
 const INJECT_JS: &str = include_str!("../inject.js");
 
@@ -148,23 +151,99 @@ fn claude_connect(app: AppHandle, install: bool) -> Result<(), String> {
     claude_code::connect(&config_dir(&app), install)
 }
 
+// ---------- Tabs and instance mode (called from the tab bar) ----------
+
+#[tauri::command]
+fn tabs_get(app: AppHandle) -> tabs::TabsView {
+    tabs::snapshot(&app)
+}
+
+#[tauri::command]
+fn tab_select(app: AppHandle, label: String) {
+    tabs::select(&app, &label);
+}
+
+#[tauri::command]
+fn tab_close(app: AppHandle, label: String) {
+    tabs::close(&app, &label);
+}
+
+/// Opens a new tab: "outlook", "onedrive" or an https URL.
+#[tauri::command]
+fn tab_new(app: AppHandle, what: String) -> Result<String, String> {
+    let url = match what.as_str() {
+        "outlook" => OUTLOOK_URL.to_string(),
+        "onedrive" => ONEDRIVE_URL.to_string(),
+        u if u.starts_with("https://") => u.to_string(),
+        _ => return Err("Only https links can open in a tab.".into()),
+    };
+    tabs::open(&app, url.parse::<Url>().map_err(|e| e.to_string())?, INJECT_JS)
+}
+
+/// The instance setting lives outside settings.json so it can be read before the app starts.
+fn multi_flag() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    base.join(IDENTIFIER).join("allow-multiple-instances")
+}
+
+#[tauri::command]
+fn instance_mode_get() -> String {
+    if multi_flag().exists() { "multiple".into() } else { "one".into() }
+}
+
+#[tauri::command]
+fn instance_mode_set(mode: String) -> Result<(), String> {
+    let f = multi_flag();
+    if mode == "multiple" {
+        if let Some(d) = f.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+        std::fs::write(&f, "1").map_err(|e| e.to_string())
+    } else {
+        if f.exists() { std::fs::remove_file(&f).map_err(|e| e.to_string())?; }
+        Ok(())
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !multi_flag().exists() {
+        // Only one instance: a second launch brings the open window to the front instead.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder])
+        .manage(tabs::TabState::default())
+        .invoke_handler(tauri::generate_handler![
+            claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
+            tabs_get, tab_select, tab_close, tab_new, instance_mode_get, instance_mode_set
+        ])
         .setup(|app| {
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(OUTLOOK_URL.parse().unwrap()))
+            let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Outlook")
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(800.0, 500.0)
-                .initialization_script(INJECT_JS)
-                // Let Outlook handle dropped files itself (attachments), like in a browser.
-                .disable_drag_drop_handler()
                 .build()?;
+            window.add_child(
+                WebviewBuilder::new(tabs::TABBAR, WebviewUrl::App("tabs.html".into())).transparent(true),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1280.0, tabs::BAR_HEIGHT),
+            )?;
+            tabs::open(app.handle(), OUTLOOK_URL.parse().unwrap(), INJECT_JS)?;
             #[cfg(target_os = "windows")]
             {
                 let _ = window_vibrancy::apply_mica(&window, None);
             }
+            let w2 = window.clone();
+            window.on_window_event(move |e| {
+                if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = e {
+                    tabs::layout(&w2);
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

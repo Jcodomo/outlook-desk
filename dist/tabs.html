@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tabs</title>
+<style>
+  :root { color-scheme: dark; --bg: #000; --tab: #0d1117; --on: #14233a; --line: #1f2a3a; --txt: #c9d4e3; --dim: #7d8ba0; --blue: #479ef5; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 36px; background: var(--bg); color: var(--txt); font: 12.5px "Segoe UI Variable", "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  #bar { display: flex; align-items: stretch; height: 36px; padding: 4px 6px 0; gap: 3px; border-bottom: 1px solid var(--line); }
+  #tabs { display: flex; gap: 3px; min-width: 0; flex: 1; overflow: hidden; }
+  .tab { display: flex; align-items: center; gap: 6px; min-width: 60px; max-width: 220px; flex: 0 1 220px; padding: 0 6px 0 10px; background: var(--tab); border: 1px solid var(--line); border-bottom: 0; border-radius: 7px 7px 0 0; cursor: default; }
+  .tab.on { background: var(--on); border-color: #2b4366; }
+  .tab .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tab .x { width: 18px; height: 18px; border: 0; border-radius: 4px; background: none; color: var(--dim); font-size: 14px; line-height: 1; cursor: pointer; }
+  .tab .x:hover { background: #26354d; color: var(--txt); }
+  button.b { border: 0; background: none; color: var(--dim); height: 28px; min-width: 28px; padding: 0 8px; border-radius: 6px; font: inherit; cursor: pointer; }
+  button.b:hover, button.b[aria-expanded="true"] { background: #14233a; color: var(--txt); }
+  #menu { position: fixed; display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div id="tabs" role="tablist"></div>
+  <button class="b" id="plus" title="New tab (Outlook, OneDrive)" aria-haspopup="menu" aria-expanded="false">+</button>
+  <button class="b" id="more" title="App options" aria-haspopup="menu" aria-expanded="false">Instances &#9662;</button>
+</div>
+<script>
+  // Dropdowns are native menus: an HTML dropdown would be clipped to this 36px strip.
+  const T = window.__TAURI__;
+  const invoke = T.core.invoke;
+  const tabsEl = document.getElementById('tabs');
+
+  function render(v) {
+    tabsEl.replaceChildren(...v.tabs.map((t, i) => {
+      const d = document.createElement('div');
+      d.className = 'tab' + (t.label === v.active ? ' on' : '');
+      d.setAttribute('role', 'tab');
+      d.title = t.title + '\n' + t.url;
+      const s = document.createElement('span'); s.className = 't'; s.textContent = t.title; d.append(s);
+      if (i > 0) {
+        const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Close tab';
+        x.onclick = (e) => { e.stopPropagation(); invoke('tab_close', { label: t.label }); };
+        d.append(x);
+      }
+      d.onmousedown = (e) => { if (e.button === 1 && i > 0) { e.preventDefault(); invoke('tab_close', { label: t.label }); } };
+      d.onclick = () => invoke('tab_select', { label: t.label });
+      return d;
+    }));
+  }
+
+  async function popup(btn, items) {
+    const { Menu, MenuItem, CheckMenuItem } = T.menu;
+    const built = await Promise.all(items.map((it) => it.checked === undefined
+      ? MenuItem.new({ text: it.text, action: it.action })
+      : CheckMenuItem.new({ text: it.text, checked: it.checked, action: it.action })));
+    const menu = await Menu.new({ items: built });
+    const r = btn.getBoundingClientRect();
+    btn.setAttribute('aria-expanded', 'true');
+    await menu.popup(new T.dpi.LogicalPosition(r.left, r.bottom));
+    btn.setAttribute('aria-expanded', 'false');
+  }
+
+  document.getElementById('plus').onclick = (e) => popup(e.currentTarget, [
+    { text: 'New Outlook tab', action: () => invoke('tab_new', { what: 'outlook' }) },
+    { text: 'Open OneDrive', action: () => invoke('tab_new', { what: 'onedrive' }) },
+  ]);
+  document.getElementById('more').onclick = async (e) => {
+    const mode = await invoke('instance_mode_get');
+    popup(e.currentTarget, [
+      { text: 'Only one instance (limited to one window)', checked: mode === 'one', action: () => invoke('instance_mode_set', { mode: 'one' }) },
+      { text: 'Allow multiple instances', checked: mode === 'multiple', action: () => invoke('instance_mode_set', { mode: 'multiple' }) },
+      { text: 'Takes effect next time Outlook starts', action: () => {} },
+    ]);
+  };
+
+  T.event.listen('tabs-changed', (e) => render(e.payload));
+  invoke('tabs_get').then(render);
+</script>
+</body>
+</html>
