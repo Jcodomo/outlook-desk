@@ -632,15 +632,38 @@
     bRen.onclick = () => go('rename');
     return host;
   }
+  // Finds Outlook's "Download all" by its visible text (the button text starts with an icon
+  // glyph, so match anywhere), climbing to the clickable element.
+  function findDownloadAll() {
+    const found = new Set();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => /download all/i.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+    });
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const host = n.parentElement;
+      if (!host || host.closest('[data-claude-attach]')) continue;
+      const b = host.closest('button, [role="button"], [role="menuitem"], a') || host;
+      found.add(b);
+    }
+    document.querySelectorAll('[aria-label], [title]').forEach((b) => {
+      const label = b.getAttribute('aria-label') || b.getAttribute('title') || '';
+      if (/download all/i.test(label) && !b.closest('[data-claude-attach]')) found.add(b.closest('button, [role="button"], a') || b);
+    });
+    return [...found];
+  }
   function mountAttachBars() {
-    document.querySelectorAll('button, [role="button"], [role="menuitem"]').forEach((b) => {
-      const label = (b.getAttribute('aria-label') || b.textContent || '').trim();
-      if (!/^download all/i.test(label) || b.closest('[data-claude-attach]')) return;
+    findDownloadAll().forEach((b) => {
       const next = b.nextElementSibling;
       if (next && next.dataset && next.dataset.claudeAttach) return;
       b.after(attachBar(b));
     });
   }
+  // Re-check when Outlook redraws the reading pane, plus a slow timer as a safety net.
+  let attachTimer = null;
+  new MutationObserver(() => {
+    if (attachTimer) return;
+    attachTimer = setTimeout(() => { attachTimer = null; mountAttachBars(); }, 400);
+  }).observe(document.documentElement, { childList: true, subtree: true });
   setInterval(mountAttachBars, 1500);
   try {
     window.__TAURI__.event.listen('attach-status', (e) => {
