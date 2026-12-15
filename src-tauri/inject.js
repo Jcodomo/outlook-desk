@@ -126,6 +126,7 @@
   const bVague = el('button', { className: 'b', textContent: 'More vague' });
   const bRelaxed = el('button', { className: 'b', textContent: 'More relaxed' });
   const bGrammar = el('button', { className: 'b', textContent: 'Fix grammar' });
+  const bCheck = el('button', { className: 'b', textContent: 'Checklist', title: 'Make a "- " checklist from the text, in the selected tone' });
   const status = el('div', { className: 'status' });
   const out = el('textarea', { placeholder: 'The result appears here. You can edit it before inserting.' });
   const bInsert = el('button', { className: 'b p', textContent: 'Insert', disabled: true });
@@ -136,7 +137,7 @@
   const mainView = el('div', {},
     el('h3', {}, el('span', { textContent: 'Claude' }), el('span', {}, chatLink, gear)),
     el('label', { textContent: 'Tone' }), toneSel,
-    el('div', { className: 'row' }, bRewrite, bGrammar, bDraft),
+    el('div', { className: 'row' }, bRewrite, bGrammar, bCheck, bDraft),
     instr, status, out,
     el('div', { className: 'row' }, bDirect, bVague, bRelaxed),
     el('div', { className: 'row' }, bInsert, bCopy, bAgain),
@@ -221,8 +222,8 @@
       if (!text) { say(status, 'The message is empty. Type something first.', true); return; }
     }
     last = { action, range, ed: (adjust && last && out.value.trim()) ? last.ed : ed };
-    [bDraft, bRewrite, bGrammar, bDirect, bVague, bRelaxed, bInsert, bCopy, bAgain].forEach((b) => (b.disabled = true));
-    say(status, action === 'grammar' ? 'Fixing grammar…' : action === 'rewrite' ? 'Rewriting…' : adjust ? 'Adjusting…' : 'Drafting…');
+    [bDraft, bRewrite, bGrammar, bCheck, bDirect, bVague, bRelaxed, bInsert, bCopy, bAgain].forEach((b) => (b.disabled = true));
+    say(status, action === 'grammar' ? 'Fixing grammar…' : action === 'rewrite' ? 'Rewriting…' : action === 'checklist' ? 'Making a checklist…' : adjust ? 'Adjusting…' : 'Drafting…');
     try {
       out.value = await invoke('claude_run', { action, tone: toneSel.value, text, instruction: instr.value });
       say(status, ed ? 'Done. Review it, then Insert.' : 'Done. Click Reply in Outlook, then Insert, or Copy it.');
@@ -230,7 +231,7 @@
     } catch (e) {
       say(status, String(e), true);
     } finally {
-      [bDraft, bRewrite, bGrammar, bDirect, bVague, bRelaxed].forEach((b) => (b.disabled = false));
+      [bDraft, bRewrite, bGrammar, bCheck, bDirect, bVague, bRelaxed].forEach((b) => (b.disabled = false));
       bAgain.disabled = false;
     }
   }
@@ -238,6 +239,7 @@
   bDraft.onclick = () => run('draft');
   bRewrite.onclick = () => run('rewrite');
   bGrammar.onclick = () => run('grammar');
+  bCheck.onclick = () => run('checklist');
   bDirect.onclick = () => run('more_direct');
   bVague.onclick = () => run('more_vague');
   bRelaxed.onclick = () => run('more_relaxed');
@@ -492,6 +494,7 @@
     qm.replaceChildren(
       item('Rewrite in tone', () => quick('rewrite')),
       item('Fix grammar', () => quick('grammar')),
+      item('Make checklist', () => quick('checklist')),
       el('div', { className: 'qsep' }),
       pair('Direct', 'more_direct', 'less_direct'),
       pair('Vague', 'more_vague', 'less_vague'),
@@ -580,6 +583,71 @@
     });
   }
   setInterval(swapCopilot, 1500);
+
+  // ---------- Attachments: Zip / Save to a OneDrive folder / Rename & save ----------
+  // Sits next to Outlook's own "Download all" (shown when a message has several attachments).
+  // Each action tells the app what to do, then clicks Download all; the app catches the zip.
+  let folders = null;
+  const lastDest = () => localStorage.getItem('claudeDesk.attachDest') || 'downloads';
+  async function loadFolders() {
+    if (folders) return folders;
+    try { folders = await invoke('onedrive_folders'); } catch (_) { folders = []; }
+    return folders;
+  }
+  function attachBar(downloadAll) {
+    const host = document.createElement('span');
+    host.dataset.claudeAttach = '1';
+    host.style.cssText = 'display:inline-flex;vertical-align:middle;margin-left:8px';
+    const sr = host.attachShadow({ mode: 'open' });
+    const st = document.createElement('style');
+    st.textContent = '.w{display:inline-flex;gap:4px;align-items:center;font:12px "Segoe UI",sans-serif}' +
+      'button,select{font:inherit;height:26px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 8px;cursor:pointer}' +
+      'button:hover{background:#14233a}button:disabled{opacity:.5;cursor:default}select{max-width:180px}';
+    const w = el('span', { className: 'w' });
+    const bZip = el('button', { textContent: '⤓ Zip', title: 'Download all attachments as one zip, straight to Downloads' });
+    const sel = el('select', { title: 'Where Save and Rename & save put the files' });
+    const bSave = el('button', { textContent: 'Save', title: 'Save every attachment into the chosen folder' });
+    const bRen = el('button', { textContent: '✦ Rename & save', title: 'Claude reads each document and renames it with the Doc Organizer rules when it is sure, then saves it into the chosen folder' });
+    w.append(bZip, sel, bSave, bRen);
+    sr.append(st, w);
+    loadFolders().then((list) => {
+      const opts = [el('option', { value: 'downloads', textContent: 'Downloads' })];
+      list.forEach((f) => opts.push(el('option', { value: 'onedrive:' + f, textContent: f ? 'OneDrive / ' + f : 'OneDrive' })));
+      sel.replaceChildren(...opts);
+      sel.value = lastDest();
+      if (sel.selectedIndex < 0) sel.value = 'downloads';
+    });
+    sel.onchange = () => localStorage.setItem('claudeDesk.attachDest', sel.value);
+    const go = async (mode) => {
+      [bZip, bSave, bRen].forEach((b) => (b.disabled = true));
+      try {
+        const where = await invoke('attach_arm', { mode, dest: sel.value });
+        showToast((mode === 'rename' ? 'Downloading, then Claude renames them into ' : 'Saving to ') + where + '…', 0);
+        downloadAll.click();
+      } catch (e) { showToast(String(e), 6000); }
+      setTimeout(() => [bZip, bSave, bRen].forEach((b) => (b.disabled = false)), 3000);
+    };
+    bZip.onclick = () => go('zip');
+    bSave.onclick = () => go('save');
+    bRen.onclick = () => go('rename');
+    return host;
+  }
+  function mountAttachBars() {
+    document.querySelectorAll('button, [role="button"], [role="menuitem"]').forEach((b) => {
+      const label = (b.getAttribute('aria-label') || b.textContent || '').trim();
+      if (!/^download all/i.test(label) || b.closest('[data-claude-attach]')) return;
+      const next = b.nextElementSibling;
+      if (next && next.dataset && next.dataset.claudeAttach) return;
+      b.after(attachBar(b));
+    });
+  }
+  setInterval(mountAttachBars, 1500);
+  try {
+    window.__TAURI__.event.listen('attach-status', (e) => {
+      const [ok, msg] = e.payload;
+      showToast(msg, ok && /^Reading/.test(msg) ? 0 : 9000);
+    });
+  } catch (_) {}
 
   const mount = () => { if (document.body && !document.getElementById('claude-host')) document.body.appendChild(host); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();

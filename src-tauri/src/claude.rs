@@ -63,6 +63,7 @@ pub fn build_system(action: &str, tone: &str, guide: &str) -> String {
             };
             format!("TASK: Make the user's text one small step {dir}. {how} Change only what that requires; keep the length roughly the same and keep the greeting style. This is an incremental adjustment the user may repeat, so do not overshoot.\n\nTONE to stay close to: {}", tone_rules(tone))
         }
+        "checklist" => format!("TASK: Turn the user's text into a checklist. One item per line, each starting with \"- \" (dash and space). Each item is one clear, specific action or document, in the order they matter. Include every request, document, date and amount from the text; add nothing new. A short lead-in line before the list is fine if the text is a message to someone; no closing summary.\n\nTONE: {}", tone_rules(tone)),
         "rewrite" => format!("TASK: Rewrite the user's text in the tone below. Keep the meaning, every fact and the same requests; improve clarity and flow.\n\nTONE: {}", tone_rules(tone)),
         _ => format!("TASK: Write a reply to the most recent message in the email thread the user provides, written as the mailbox owner. Answer what was asked; if the user adds instructions, follow them.\n\nTONE: {}", tone_rules(tone)),
     };

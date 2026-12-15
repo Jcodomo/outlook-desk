@@ -9,7 +9,7 @@
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, Window,
 };
@@ -126,6 +126,7 @@ pub fn open_at(app: &AppHandle, url: Url, inject: &'static str, index: Option<us
     let app_nw = app.clone();
     let app_title = app.clone();
     let app_load = app.clone();
+    let app_dl = app.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .initialization_script(inject)
         // Let pages handle dropped files themselves (Outlook attachments), like in a browser.
@@ -137,6 +138,14 @@ pub fn open_at(app: &AppHandle, url: Url, inject: &'static str, index: Option<us
             let app = app_nw.clone();
             let _ = app_nw.run_on_main_thread(move || { let _ = open_at(&app, u, inject, None, true); });
             NewWindowResponse::Deny
+        })
+        .on_download(move |_wv, ev| match ev {
+            DownloadEvent::Requested { destination, .. } => crate::attachments::on_requested(&app_dl, destination),
+            DownloadEvent::Finished { path, success, .. } => {
+                crate::attachments::on_finished(&app_dl, path, success);
+                true
+            }
+            _ => true,
         })
         .on_document_title_changed(move |wv: Webview, title: String| {
             update(&app_title, wv.label(), Some(title), None);
@@ -236,4 +245,16 @@ pub fn start_idle_sweeper(app: AppHandle) {
             let _ = app.run_on_main_thread(move || close(&a, &label, true));
         }
     });
+}
+
+/// Opens a copy of a tab right after it.
+pub fn duplicate(app: &AppHandle, label: &str, inject: &'static str) -> Result<String, String> {
+    let (url, i) = {
+        let st = app.state::<TabState>();
+        let st = st.lock().unwrap();
+        let i = st.list.iter().position(|t| t.label == label).ok_or("No such tab.")?;
+        (st.list[i].url.clone(), i)
+    };
+    let url = match app.get_webview(label).and_then(|w| w.url().ok()) { Some(u) => u, None => url.parse::<Url>().map_err(|e| e.to_string())? };
+    open_at(app, url, inject, Some(i + 1), true)
 }

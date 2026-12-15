@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod claude;
+mod attachments;
 mod claude_code;
 mod tabs;
 
@@ -168,6 +169,23 @@ fn tab_close(app: AppHandle, label: String) {
     tabs::close(&app, &label, false);
 }
 
+#[tauri::command]
+fn tab_duplicate(app: AppHandle, label: String) -> Result<String, String> {
+    tabs::duplicate(&app, &label, INJECT_JS)
+}
+
+/// Folders for the attachment dropdown: OneDrive and the folders inside it.
+#[tauri::command]
+fn onedrive_folders() -> Vec<String> {
+    attachments::onedrive_folders()
+}
+
+/// The page calls this right before clicking Outlook's "Download all".
+#[tauri::command]
+fn attach_arm(app: AppHandle, webview: tauri::Webview, mode: String, dest: String) -> Result<String, String> {
+    attachments::arm(&app, webview.label().to_string(), mode, dest)
+}
+
 /// Brings back the tab that closed for inactivity, in its old place. False if there is none.
 #[tauri::command]
 fn tab_reopen(app: AppHandle) -> Result<bool, String> {
@@ -224,9 +242,10 @@ fn main() {
     builder
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(tabs::TabState::default())
+        .manage(attachments::AttachMutex::default())
         .invoke_handler(tauri::generate_handler![
             claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
-            tabs_get, tab_select, tab_close, tab_new, tab_reopen, instance_mode_get, instance_mode_set
+            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, onedrive_folders, attach_arm, instance_mode_get, instance_mode_set
         ])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")

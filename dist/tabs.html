@@ -45,6 +45,12 @@
       }
       d.onmousedown = (e) => { if (e.button === 1 && i > 0) { e.preventDefault(); invoke('tab_close', { label: t.label }); } };
       d.onclick = () => invoke('tab_select', { label: t.label });
+      d.oncontextmenu = (e) => {
+        e.preventDefault();
+        const items = [{ text: 'Duplicate tab', action: () => invoke('tab_duplicate', { label: t.label }) }];
+        if (i > 0) items.push({ text: 'Close tab', action: () => invoke('tab_close', { label: t.label }) });
+        popup(d, items);
+      };
       return d;
     }));
   }

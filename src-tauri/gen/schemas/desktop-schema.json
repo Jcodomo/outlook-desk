@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the attach_arm command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-attach-arm",
+          "markdownDescription": "Enables the attach_arm command without any pre-configured scope."
+        },
+        {
           "description": "Enables the claude_chat command without any pre-configured scope.",
           "type": "string",
           "const": "allow-claude-chat",
@@ -225,10 +231,22 @@
           "markdownDescription": "Enables the instance_mode_set command without any pre-configured scope."
         },
         {
+          "description": "Enables the onedrive_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-onedrive-folders",
+          "markdownDescription": "Enables the onedrive_folders command without any pre-configured scope."
+        },
+        {
           "description": "Enables the tab_close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-tab-close",
           "markdownDescription": "Enables the tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tab_duplicate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tab-duplicate",
+          "markdownDescription": "Enables the tab_duplicate command without any pre-configured scope."
         },
         {
           "description": "Enables the tab_new command without any pre-configured scope.",
@@ -253,6 +271,12 @@
           "type": "string",
           "const": "allow-tabs-get",
           "markdownDescription": "Enables the tabs_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the attach_arm command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-attach-arm",
+          "markdownDescription": "Denies the attach_arm command without any pre-configured scope."
         },
         {
           "description": "Denies the claude_chat command without any pre-configured scope.",
@@ -303,10 +327,22 @@
           "markdownDescription": "Denies the instance_mode_set command without any pre-configured scope."
         },
         {
+          "description": "Denies the onedrive_folders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-onedrive-folders",
+          "markdownDescription": "Denies the onedrive_folders command without any pre-configured scope."
+        },
+        {
           "description": "Denies the tab_close command without any pre-configured scope.",
           "type": "string",
           "const": "deny-tab-close",
           "markdownDescription": "Denies the tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tab_duplicate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tab-duplicate",
+          "markdownDescription": "Denies the tab_duplicate command without any pre-configured scope."
         },
         {
           "description": "Denies the tab_new command without any pre-configured scope.",

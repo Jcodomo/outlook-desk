@@ -9,6 +9,7 @@
     "allow-tab-close",
     "allow-tab-new",
     "allow-tab-reopen",
+    "allow-tab-duplicate",
     "allow-instance-mode-get",
     "allow-instance-mode-set"
   ]

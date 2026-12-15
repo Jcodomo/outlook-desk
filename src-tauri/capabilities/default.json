@@ -17,7 +17,10 @@
     "allow-claude-open-tone-folder",
     "allow-claude-chat",
     "allow-claude-connect",
-    "allow-tab-new"
+    "allow-tab-new",
+    "allow-onedrive-folders",
+    "allow-attach-arm",
+    "core:event:default"
   ],
   "webviews": [
     "tab-*"

@@ -101,11 +101,25 @@ pub fn connect(work_dir: &Path, install: bool) -> Result<(), String> {
 }
 
 pub fn call(work_dir: &Path, model: &str, system: &str, user: &str) -> Result<String, String> {
-    let prompt_file = work_dir.join("system-prompt.txt");
+    call_inner(work_dir, model, system, user, None)
+}
+
+/// Like `call`, but Claude may use the Read tool on files inside `read_dir` (documents to classify).
+pub fn call_reading(work_dir: &Path, model: &str, system: &str, user: &str, read_dir: &Path) -> Result<String, String> {
+    call_inner(work_dir, model, system, user, Some(read_dir))
+}
+
+fn call_inner(work_dir: &Path, model: &str, system: &str, user: &str, read_dir: Option<&Path>) -> Result<String, String> {
+    let prompt_file = work_dir.join(if read_dir.is_some() { "system-prompt-read.txt" } else { "system-prompt.txt" });
     std::fs::write(&prompt_file, system).map_err(|e| e.to_string())?;
-    let mut child = command(work_dir)
-        .args(["-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config",
-               "--setting-sources", "", "--tools", "", "--model", alias(model), "--system-prompt-file"])
+    let mut cmd = command(work_dir);
+    cmd.args(["-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""]);
+    match read_dir {
+        Some(d) => { cmd.args(["--tools", "Read", "--allowedTools", "Read", "--add-dir"]).arg(d); }
+        None => { cmd.args(["--tools", ""]); }
+    }
+    let mut child = cmd
+        .args(["--model", alias(model), "--system-prompt-file"])
         .arg(&prompt_file)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
