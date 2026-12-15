@@ -12,7 +12,8 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilde
 const OUTLOOK_URL: &str = "https://outlook.office.com/mail/";
 const KEYRING_SERVICE: &str = "outlook-desk-claude";
 const KEYRING_USER: &str = "anthropic-api-key";
-const ONEDRIVE_URL: &str = "https://onedrive.live.com/";
+/// Work or school OneDrive through Microsoft 365, so it reuses the Outlook sign-in.
+const ONEDRIVE_URL: &str = "https://www.microsoft365.com/onedrive?auth=2";
 const IDENTIFIER: &str = "com.jcodomo.outlook-desk";
 const DEFAULT_GUIDE: &str = include_str!("../../TONE.md");
 const INJECT_JS: &str = include_str!("../inject.js");
