@@ -219,6 +219,12 @@
           "markdownDescription": "Enables the claude_state command without any pre-configured scope."
         },
         {
+          "description": "Enables the debug_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-debug-log",
+          "markdownDescription": "Enables the debug_log command without any pre-configured scope."
+        },
+        {
           "description": "Enables the instance_mode_get command without any pre-configured scope.",
           "type": "string",
           "const": "allow-instance-mode-get",
@@ -313,6 +319,12 @@
           "type": "string",
           "const": "deny-claude-state",
           "markdownDescription": "Denies the claude_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the debug_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-debug-log",
+          "markdownDescription": "Denies the debug_log command without any pre-configured scope."
         },
         {
           "description": "Denies the instance_mode_get command without any pre-configured scope.",

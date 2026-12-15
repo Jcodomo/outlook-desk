@@ -28,7 +28,11 @@
 <script>
   // Dropdowns are native menus: an HTML dropdown would be clipped to this 36px strip.
   const T = window.__TAURI__;
-  const invoke = T.core.invoke;
+  const rawInvoke = T.core.invoke;
+  const dlog = (m) => rawInvoke('debug_log', { msg: 'tabbar: ' + m }).catch(() => {});
+  const invoke = (cmd, args) => rawInvoke(cmd, args).catch((e) => { dlog(cmd + ' failed: ' + e); throw e; });
+  window.addEventListener('error', (e) => dlog('error: ' + e.message));
+  window.addEventListener('unhandledrejection', (e) => dlog('rejection: ' + (e.reason && (e.reason.message || e.reason))));
   const tabsEl = document.getElementById('tabs');
 
   function render(v) {
@@ -76,12 +80,16 @@
   const plus = document.getElementById('plus');
   plus.onclick = async (e) => {
     const btn = e.currentTarget;
-    if (!(await invoke('tab_reopen'))) plusMenu(btn);
+    let reopened = false;
+    try { reopened = await invoke('tab_reopen'); } catch (_) {}
+    dlog('plus clicked, reopened=' + reopened);
+    if (!reopened) plusMenu(btn).catch((err) => dlog('menu failed: ' + err));
   };
   plus.oncontextmenu = (e) => { e.preventDefault(); plusMenu(e.currentTarget); };
   document.getElementById('more').onclick = async (e) => {
+    const btn = e.currentTarget; // currentTarget is null once the handler awaits
     const mode = await invoke('instance_mode_get');
-    popup(e.currentTarget, [
+    popup(btn, [
       { text: 'Only one instance (limited to one window)', checked: mode === 'one', action: () => invoke('instance_mode_set', { mode: 'one' }) },
       { text: 'Allow multiple instances', checked: mode === 'multiple', action: () => invoke('instance_mode_set', { mode: 'multiple' }) },
       { text: 'Takes effect next time Outlook starts', action: () => {} },

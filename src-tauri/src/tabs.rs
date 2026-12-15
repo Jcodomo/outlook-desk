@@ -156,6 +156,7 @@ pub fn open_at(app: &AppHandle, url: Url, inject: &'static str, index: Option<us
             }
         });
     // Start off-screen; layout() moves it into place if it is the active tab.
+    crate::log(&format!("open tab {label}"));
     window
         .add_child(builder, LogicalPosition::new(-20000.0, BAR_HEIGHT), LogicalSize::new(1200.0, 800.0))
         .map_err(|e| e.to_string())?;
@@ -170,7 +171,10 @@ fn update(app: &AppHandle, label: &str, title: Option<String>, url: Option<Strin
         let mut st = st.lock().unwrap();
         if let Some(t) = st.list.iter_mut().find(|t| t.label == label) {
             if let Some(title) = title.filter(|s| !s.trim().is_empty()) { t.title = title; }
-            if let Some(url) = url { t.url = url; }
+            if let Some(url) = url {
+                remember_onedrive(&url);
+                t.url = url;
+            }
         }
     }
     emit(app);
@@ -201,6 +205,7 @@ pub fn close(app: &AppHandle, label: &str, remember: bool) {
         let Some(i) = st.list.iter().position(|t| t.label == label) else { return };
         if i == 0 { return; }
         let t = st.list.remove(i);
+        crate::log(&format!("close tab {label} remember={remember}"));
         if remember {
             st.closed.retain(|c| c.url != t.url);
             st.closed.push(Closed { index: i, title: t.title, url: t.url });
@@ -228,15 +233,20 @@ pub fn reopen(app: &AppHandle, inject: &'static str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// IDLE_CLOSE, or OUTLOOK_DESK_IDLE_SECS when set (for testing).
+fn idle_close() -> Duration {
+    std::env::var("OUTLOOK_DESK_IDLE_SECS").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(IDLE_CLOSE)
+}
+
 /// Closes background tabs (never the first) that haven't been looked at for IDLE_CLOSE.
 pub fn start_idle_sweeper(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(30));
+        std::thread::sleep(Duration::from_secs(if idle_close() < Duration::from_secs(120) { 5 } else { 30 }));
         let stale: Vec<String> = {
             let st = app.state::<TabState>();
             let st = st.lock().unwrap();
             st.list.iter().skip(1)
-                .filter(|t| t.label != st.active && t.last_seen.map(|s| s.elapsed() >= IDLE_CLOSE).unwrap_or(false))
+                .filter(|t| t.label != st.active && t.last_seen.map(|s| s.elapsed() >= idle_close()).unwrap_or(false))
                 .map(|t| t.label.clone())
                 .collect()
         };
@@ -257,4 +267,29 @@ pub fn duplicate(app: &AppHandle, label: &str, inject: &'static str) -> Result<S
     };
     let url = match app.get_webview(label).and_then(|w| w.url().ok()) { Some(u) => u, None => url.parse::<Url>().map_err(|e| e.to_string())? };
     open_at(app, url, inject, Some(i + 1), true)
+}
+
+fn onedrive_file() -> std::path::PathBuf {
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
+    base.join("com.jcodomo.outlook-desk").join("onedrive-url.txt")
+}
+
+/// Remembers the work OneDrive address (https://<org>-my.sharepoint.com/...) the first time a
+/// OneDrive page loads, so the OneDrive tab opens there directly from then on.
+fn remember_onedrive(url: &str) {
+    let Ok(u) = url.parse::<Url>() else { return };
+    let host = u.host_str().unwrap_or("");
+    if !host.ends_with("-my.sharepoint.com") { return; }
+    let home = format!("https://{host}/");
+    if std::fs::read_to_string(onedrive_file()).map(|s| s.trim() == home).unwrap_or(false) { return; }
+    let _ = std::fs::write(onedrive_file(), &home);
+    crate::log(&format!("remembered OneDrive {home}"));
+}
+
+/// The OneDrive address to open: the remembered work OneDrive, else Microsoft 365's launcher
+/// for OneDrive (which signs in with the Outlook account and then is remembered).
+pub fn onedrive_url() -> String {
+    std::fs::read_to_string(onedrive_file()).ok().map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("https://"))
+        .unwrap_or_else(|| "https://www.office.com/launch/onedrive".to_string())
 }

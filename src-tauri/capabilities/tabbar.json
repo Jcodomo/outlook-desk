@@ -1,7 +1,9 @@
 {
   "identifier": "tabbar",
   "description": "The local tab bar: list, switch, open and close tabs, and the instance setting",
-  "webviews": ["tabbar"],
+  "webviews": [
+    "tabbar"
+  ],
   "permissions": [
     "core:default",
     "allow-tabs-get",
@@ -11,6 +13,7 @@
     "allow-tab-reopen",
     "allow-tab-duplicate",
     "allow-instance-mode-get",
-    "allow-instance-mode-set"
+    "allow-instance-mode-set",
+    "allow-debug-log"
   ]
 }

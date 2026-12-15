@@ -16,6 +16,7 @@ fn main() {
             "tab_duplicate",
             "onedrive_folders",
             "attach_arm",
+            "debug_log",
             "instance_mode_get",
             "instance_mode_set",
         ]),

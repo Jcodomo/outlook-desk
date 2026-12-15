@@ -12,8 +12,6 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilde
 const OUTLOOK_URL: &str = "https://outlook.office.com/mail/";
 const KEYRING_SERVICE: &str = "outlook-desk-claude";
 const KEYRING_USER: &str = "anthropic-api-key";
-/// Work or school OneDrive through Microsoft 365, so it reuses the Outlook sign-in.
-const ONEDRIVE_URL: &str = "https://www.microsoft365.com/onedrive?auth=2";
 const IDENTIFIER: &str = "com.jcodomo.outlook-desk";
 const DEFAULT_GUIDE: &str = include_str!("../../TONE.md");
 const INJECT_JS: &str = include_str!("../inject.js");
@@ -170,9 +168,20 @@ fn tab_close(app: AppHandle, label: String) {
     tabs::close(&app, &label, false);
 }
 
+/// Runs tab work on the main thread and waits for it. Creating a webview while a command holds
+/// the main thread hangs on Windows, so tab commands are async and hand the work over.
+async fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let a = app.clone();
+    app.run_on_main_thread(move || { let _ = tx.send(f(&a)); }).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
-fn tab_duplicate(app: AppHandle, label: String) -> Result<String, String> {
-    tabs::duplicate(&app, &label, INJECT_JS)
+async fn tab_duplicate(app: AppHandle, label: String) -> Result<String, String> {
+    on_main(&app, move |a| tabs::duplicate(a, &label, INJECT_JS)).await
 }
 
 /// Folders for the attachment dropdown: OneDrive and the folders inside it.
@@ -187,22 +196,42 @@ fn attach_arm(app: AppHandle, webview: tauri::Webview, mode: String, dest: Strin
     attachments::arm(&app, webview.label().to_string(), mode, dest)
 }
 
+/// Appends a line to debug.log in the config folder (pages report what they find or fail on).
+pub fn log(line: &str) {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let f = base.join(IDENTIFIER).join("debug.log");
+    if std::fs::metadata(&f).map(|m| m.len() > 2_000_000).unwrap_or(false) { let _ = std::fs::remove_file(&f); }
+    if let Ok(mut h) = std::fs::OpenOptions::new().create(true).append(true).open(&f) {
+        use std::io::Write;
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(h, "{t} {line}");
+    }
+}
+
+#[tauri::command]
+fn debug_log(webview: tauri::Webview, msg: String) {
+    log(&format!("[{}] {}", webview.label(), msg.chars().take(4000).collect::<String>()));
+}
+
 /// Brings back the tab that closed for inactivity, in its old place. False if there is none.
 #[tauri::command]
-fn tab_reopen(app: AppHandle) -> Result<bool, String> {
-    tabs::reopen(&app, INJECT_JS)
+async fn tab_reopen(app: AppHandle) -> Result<bool, String> {
+    let r = on_main(&app, |a| tabs::reopen(a, INJECT_JS)).await;
+    log(&format!("tab_reopen -> {r:?}"));
+    r
 }
 
 /// Opens a new tab: "outlook", "onedrive" or an https URL.
 #[tauri::command]
-fn tab_new(app: AppHandle, what: String) -> Result<String, String> {
+async fn tab_new(app: AppHandle, what: String) -> Result<String, String> {
     let url = match what.as_str() {
         "outlook" => OUTLOOK_URL.to_string(),
-        "onedrive" => ONEDRIVE_URL.to_string(),
+        "onedrive" => tabs::onedrive_url(),
         u if u.starts_with("https://") => u.to_string(),
         _ => return Err("Only https links can open in a tab.".into()),
     };
-    tabs::open_at(&app, url.parse::<Url>().map_err(|e| e.to_string())?, INJECT_JS, None, true)
+    let url = url.parse::<Url>().map_err(|e| e.to_string())?;
+    on_main(&app, move |a| tabs::open_at(a, url, INJECT_JS, None, true)).await
 }
 
 /// The instance setting lives outside settings.json so it can be read before the app starts.
@@ -246,7 +275,7 @@ fn main() {
         .manage(attachments::AttachMutex::default())
         .invoke_handler(tauri::generate_handler![
             claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
-            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, onedrive_folders, attach_arm, instance_mode_get, instance_mode_set
+            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, debug_log, onedrive_folders, attach_arm, instance_mode_get, instance_mode_set
         ])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
@@ -261,7 +290,7 @@ fn main() {
             )?;
             // Outlook first and active; OneDrive second, loading in the background.
             tabs::open_at(app.handle(), OUTLOOK_URL.parse().unwrap(), INJECT_JS, None, true)?;
-            tabs::open_at(app.handle(), ONEDRIVE_URL.parse().unwrap(), INJECT_JS, None, false)?;
+            tabs::open_at(app.handle(), tabs::onedrive_url().parse()?, INJECT_JS, None, false)?;
             tabs::start_idle_sweeper(app.handle().clone());
             // Lay out again once the saved window size and position have been restored.
             let w3 = window.clone();

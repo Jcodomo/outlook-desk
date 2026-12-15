@@ -3,6 +3,8 @@
 (function () {
   if (window.top !== window || window.__claudePanel || !/(^|\.)outlook\.(office|office365|live|cloud)\./.test(location.hostname + '.')) return;
   window.__claudePanel = true;
+  try { window.__TAURI_INTERNALS__.invoke('debug_log', { msg: 'inject start ' + location.href.slice(0, 80) }).catch((e) => console.warn('debug_log', e)); } catch (e) { console.warn(e); }
+  window.addEventListener('error', (e) => { try { window.__TAURI_INTERNALS__.invoke('debug_log', { msg: 'page error: ' + e.message + ' @' + e.lineno }); } catch (_) {} });
 
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});
 
@@ -84,7 +86,7 @@
     :host{all:initial}
     *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
     .fab{position:fixed;right:14px;bottom:14px;z-index:2147483646;width:28px;height:28px;border:0;border-radius:50%;padding:0;
-      background:transparent;color:#479ef5;font-size:18px;line-height:28px;cursor:pointer;opacity:.3;transition:opacity .15s,background .15s}
+      background:rgba(71,158,245,.10);color:#479ef5;font-size:18px;line-height:28px;cursor:pointer;opacity:.65;transition:opacity .15s,background .15s}
     .fab:hover{opacity:.9;background:rgba(71,158,245,.12)}
     .panel{position:fixed;right:18px;bottom:62px;z-index:2147483647;width:400px;max-height:78vh;overflow:auto;
       background:#fff;color:#1f1f1f;border:1px solid #d6d6d6;border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);font-size:13px}
@@ -636,6 +638,7 @@
   // glyph, so match anywhere), climbing to the clickable element.
   function findDownloadAll() {
     const found = new Set();
+    if (!document.body) return [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => /download all/i.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
     });
@@ -651,8 +654,17 @@
     });
     return [...found];
   }
+  let lastAttachLog = '';
   function mountAttachBars() {
-    findDownloadAll().forEach((b) => {
+    const hits = findDownloadAll();
+    const sig = hits.length + ':' + hits.map((b) => b.tagName + '|' + (b.getAttribute('aria-label') || '') + '|' + (b.textContent || '').trim().slice(0, 40)).join(';');
+    if (sig !== lastAttachLog) {
+      lastAttachLog = sig;
+      const near = [...document.querySelectorAll('button,[role="button"]')].filter((b) => /download|onedrive|attachment/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || ''))).slice(0, 12)
+        .map((b) => b.tagName + '[' + (b.getAttribute('aria-label') || '') + '](' + (b.textContent || '').trim().slice(0, 40) + ')').join(' ; ');
+      invoke('debug_log', { msg: 'attach hits ' + sig + ' || related buttons: ' + near }).catch(() => {});
+    }
+    hits.forEach((b) => {
       const next = b.nextElementSibling;
       if (next && next.dataset && next.dataset.claudeAttach) return;
       b.after(attachBar(b));
@@ -660,10 +672,14 @@
   }
   // Re-check when Outlook redraws the reading pane, plus a slow timer as a safety net.
   let attachTimer = null;
-  new MutationObserver(() => {
-    if (attachTimer) return;
-    attachTimer = setTimeout(() => { attachTimer = null; mountAttachBars(); }, 400);
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  // This script runs before the page exists: start watching once the body is there.
+  (function watch() {
+    if (!document.body) { setTimeout(watch, 200); return; }
+    new MutationObserver(() => {
+      if (attachTimer) return;
+      attachTimer = setTimeout(() => { attachTimer = null; mountAttachBars(); }, 400);
+    }).observe(document.body, { childList: true, subtree: true });
+  })();
   setInterval(mountAttachBars, 1500);
   try {
     window.__TAURI__.event.listen('attach-status', (e) => {

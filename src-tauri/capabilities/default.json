@@ -20,9 +20,10 @@
     "allow-tab-new",
     "allow-onedrive-folders",
     "allow-attach-arm",
-    "core:event:default"
+    "core:event:default",
+    "allow-debug-log"
   ],
-  "webviews": [
-    "tab-*"
+  "windows": [
+    "main"
   ]
 }
