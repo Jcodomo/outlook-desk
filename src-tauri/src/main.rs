@@ -4,6 +4,7 @@ mod claude;
 mod attachments;
 mod claude_code;
 mod tabs;
+mod cloud;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -187,7 +188,37 @@ async fn tab_duplicate(app: AppHandle, label: String) -> Result<String, String> 
 /// Folders for the attachment dropdown: OneDrive and the folders inside it.
 #[tauri::command]
 fn onedrive_folders() -> serde_json::Value {
-    serde_json::json!({ "label": attachments::onedrive_label(), "folders": attachments::onedrive_folders() })
+    // With NAF OneDrive online folders known, offer only those (not the old synced work folder).
+    if let Some((_, folders)) = cloud::folders() {
+        let mut list = vec![String::new()];
+        list.extend(folders);
+        return serde_json::json!({ "label": cloud::LABEL, "folders": list, "prefix": "cloud:" });
+    }
+    serde_json::json!({ "label": attachments::onedrive_label(), "folders": attachments::onedrive_folders(), "prefix": "onedrive:" })
+}
+
+/// OneDrive tab: next file waiting to be uploaded, if any.
+#[tauri::command]
+fn cloud_next(app: AppHandle) -> Option<cloud::NextItem> {
+    cloud::next(&app)
+}
+
+/// OneDrive tab: the bytes of a queued file.
+#[tauri::command]
+fn cloud_file(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
+    cloud::file(&app, id).map(tauri::ipc::Response::new)
+}
+
+/// OneDrive tab: how one upload went.
+#[tauri::command]
+fn cloud_result(app: AppHandle, id: u64, ok: bool, name: String, err: String) {
+    cloud::result(&app, id, ok, name, err)
+}
+
+/// OneDrive tab: the folders it can see in the work OneDrive.
+#[tauri::command]
+fn cloud_folders_set(root: String, folders: Vec<String>) {
+    cloud::set_folders(root, folders)
 }
 
 /// The page calls this right before clicking Outlook's "Download all".
@@ -273,9 +304,10 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(tabs::TabState::default())
         .manage(attachments::AttachMutex::default())
+        .manage(cloud::CloudMutex::default())
         .invoke_handler(tauri::generate_handler![
             claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
-            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, debug_log, onedrive_folders, attach_arm, instance_mode_get, instance_mode_set
+            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, debug_log, onedrive_folders, attach_arm, cloud_next, cloud_file, cloud_result, cloud_folders_set, instance_mode_get, instance_mode_set
         ])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")

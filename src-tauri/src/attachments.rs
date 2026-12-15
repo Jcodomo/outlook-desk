@@ -22,6 +22,8 @@ pub struct Pending {
     pub tab: String,
     pub at: Instant,
     pub file: Option<PathBuf>,
+    /// Upload into this NAF OneDrive folder (relative to the library root) instead of saving locally.
+    pub cloud: Option<String>,
 }
 
 #[derive(Default)]
@@ -114,9 +116,25 @@ fn work_root() -> PathBuf {
 /// Called by the page just before it clicks Outlook's "Download all".
 pub fn arm(app: &AppHandle, tab: String, mode: String, dest: String) -> Result<String, String> {
     if !["zip", "save", "rename"].contains(&mode.as_str()) { return Err("Unknown action.".into()); }
-    let dest = if mode == "zip" { downloads_dir() } else { resolve_dest(&dest)? };
-    let shown = dest.display().to_string();
-    app.state::<AttachMutex>().lock().unwrap().pending = Some(Pending { mode, dest, tab, at: Instant::now(), file: None });
+    let cloud = if mode == "zip" { None } else { dest.strip_prefix("cloud:").map(String::from) };
+    if let Some(rel) = &cloud {
+        if rel.split('/').any(|p| p == "..") { return Err("Bad folder.".into()); }
+        crate::cloud::folders().ok_or("Open the OneDrive tab once so the app can see your NAF OneDrive folders.")?;
+    }
+    let (dest, shown) = match &cloud {
+        Some(rel) => {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let d = work_root().join(format!("upload-{stamp}"));
+            std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+            (d, if rel.is_empty() { crate::cloud::LABEL.to_string() } else { format!("{} / {rel}", crate::cloud::LABEL) })
+        }
+        None => {
+            let d = if mode == "zip" { downloads_dir() } else { resolve_dest(&dest)? };
+            let s = d.display().to_string();
+            (d, s)
+        }
+    };
+    app.state::<AttachMutex>().lock().unwrap().pending = Some(Pending { mode, dest, tab, at: Instant::now(), file: None, cloud });
     Ok(shown)
 }
 
@@ -173,6 +191,7 @@ fn process(app: &AppHandle, job: &Pending) -> Result<String, String> {
     let mut renamed = 0;
     let mut kept: Vec<String> = vec![];
     let mut used: Vec<String> = vec![];
+    let mut staged: Vec<(PathBuf, String)> = vec![];
     for (i, f) in files.iter().enumerate() {
         let orig = f.file_name().unwrap().to_string_lossy().to_string();
         let mut name = orig.clone();
@@ -191,8 +210,18 @@ fn process(app: &AppHandle, job: &Pending) -> Result<String, String> {
             candidate = with_suffix(&name, n);
         }
         used.push(candidate.clone());
-        move_file(f, &unique(&job.dest, &candidate))?;
+        let to = unique(&job.dest, &candidate);
+        move_file(f, &to)?;
+        staged.push((to, candidate.clone()));
         saved += 1;
+    }
+    if let Some(rel) = &job.cloud {
+        let mut note = String::new();
+        if job.mode == "rename" {
+            note = format!(". Renamed {renamed}");
+            if !kept.is_empty() { note.push_str(&format!("; kept the original name on {} (not sure enough)", kept.len())); }
+        }
+        return crate::cloud::enqueue(app, &job.tab, staged, rel, note, crate::INJECT_JS);
     }
     let mut msg = format!("Saved {saved} file{} to {}", if saved == 1 { "" } else { "s" }, job.dest.display());
     if job.mode == "rename" {

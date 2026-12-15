@@ -1,3 +1,88 @@
+// Work OneDrive page (https://<org>-my.sharepoint.com/personal/<user>/...): lists folders for the
+// attachment picker and uploads files the app queues, using this page's own sign-in.
+(function () {
+  if (window.top !== window || window.__claudeCloud || !/-my\.sharepoint\.com$/i.test(location.hostname)) return;
+  if (!window.__TAURI_INTERNALS__) return;
+  window.__claudeCloud = true;
+  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+  let web = '', root = '';
+  // The page address may not include /personal/<user>; ask SharePoint for the personal site.
+  async function findSite() {
+    if (web) return;
+    const m = location.pathname.match(/^\/personal\/[^/]+/i);
+    let path = m && m[0];
+    if (!path) {
+      const r = await fetch(location.origin + '/_api/SP.UserProfiles.PeopleManager/GetMyProperties?$select=PersonalUrl',
+        { headers: { Accept: 'application/json;odata=nometadata' }, credentials: 'include' });
+      const u = r.ok && (await r.json()).PersonalUrl;
+      if (!u) throw new Error('no personal site');
+      path = new URL(u).pathname.replace(/\/$/, '');
+    }
+    web = location.origin + path;
+    root = path + '/Documents';
+  }
+  const q = (p) => encodeURIComponent(p.replace(/'/g, "''"));
+  const J = { Accept: 'application/json;odata=nometadata' };
+  let digest = null, digestAt = 0;
+  async function getDigest() {
+    if (digest && Date.now() - digestAt < 20 * 60e3) return digest;
+    const r = await fetch(web + '/_api/contextinfo', { method: 'POST', headers: J, credentials: 'include' });
+    if (!r.ok) throw new Error('sign-in check failed (' + r.status + ')');
+    digest = (await r.json()).FormDigestValue; digestAt = Date.now();
+    return digest;
+  }
+  async function subfolders(path) {
+    const r = await fetch(web + "/_api/web/GetFolderByServerRelativeUrl('" + q(path) + "')/Folders?$select=Name,ServerRelativeUrl&$top=5000", { headers: J, credentials: 'include' });
+    if (!r.ok) return [];
+    return ((await r.json()).value || []).filter((f) => !(path === root && f.Name === 'Forms'));
+  }
+  async function listFolders() {
+    await findSite();
+    const out = [];
+    let level = [root];
+    for (let depth = 0; depth < 5 && level.length && out.length < 5000; depth++) {
+      const next = [];
+      for (let i = 0; i < level.length; i += 8) {
+        const got = await Promise.all(level.slice(i, i + 8).map(subfolders));
+        got.flat().forEach((f) => { out.push(f.ServerRelativeUrl.slice(root.length + 1)); next.push(f.ServerRelativeUrl); });
+      }
+      level = next;
+    }
+    out.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    await invoke('cloud_folders_set', { root, folders: out });
+  }
+  const suffixed = (name, n) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) + ' (' + n + ')' + name.slice(i) : name + ' (' + n + ')'; };
+  async function upload(it) {
+    await findSite();
+    const body = await invoke('cloud_file', { id: it.id });
+    for (let n = 1; n < 50; n++) {
+      const name = n === 1 ? it.name : suffixed(it.name, n);
+      const r = await fetch(web + "/_api/web/GetFolderByServerRelativeUrl('" + q(it.folder) + "')/Files/add(url='" + q(name) + "',overwrite=false)", {
+        method: 'POST', credentials: 'include', headers: Object.assign({ 'X-RequestDigest': await getDigest() }, J), body,
+      });
+      if (r.ok) return name;
+      const t = await r.text();
+      if (!/exist/i.test(t)) throw new Error('upload failed (' + r.status + ') ' + t.slice(0, 160));
+    }
+    throw new Error('too many files with that name');
+  }
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      for (let it = await invoke('cloud_next'); it; it = await invoke('cloud_next')) {
+        try { const name = await upload(it); await invoke('cloud_result', { id: it.id, ok: true, name, err: '' }); }
+        catch (e) { await invoke('cloud_result', { id: it.id, ok: false, name: it.name, err: String(e.message || e) }); }
+      }
+    } catch (_) {}
+    busy = false;
+  }, 1500);
+  const refresh = () => listFolders().catch(() => {});
+  setTimeout(refresh, 3000);
+  setInterval(refresh, 10 * 60e3);
+})();
+
 // Claude panel injected into Outlook on the web.
 // Outlook enforces Trusted Types, so this file never uses innerHTML: DOM APIs and textContent only.
 (function () {
@@ -604,8 +689,9 @@
     if (folders) return folders;
     try {
       const r = await invoke('onedrive_folders');
-      folders = { label: r.label || 'OneDrive', list: r.folders || [] };
-    } catch (_) { folders = { label: 'OneDrive', list: [] }; }
+      folders = { label: r.label || 'OneDrive', list: r.folders || [], prefix: r.prefix || 'onedrive:' };
+    } catch (_) { folders = { label: 'OneDrive', list: [], prefix: 'onedrive:' }; }
+    setTimeout(() => { folders = null; }, 60000); // pick up newly listed folders
     return folders;
   }
   function attachBar(downloadAll) {
@@ -688,9 +774,9 @@
     w.append(bZip, inp, bSave, bRen);
     sr.append(st, w, pop);
     inp.value = 'Downloads';
-    loadFolders().then(({ label, list }) => {
+    loadFolders().then(({ label, list, prefix }) => {
       choices = [{ value: 'downloads', text: 'Downloads' }].concat(
-        list.map((f) => ({ value: 'onedrive:' + f, text: f ? label + ' / ' + f.replace(/\//g, ' / ') : label })));
+        list.map((f) => ({ value: prefix + f, text: f ? label + ' / ' + f.replace(/\//g, ' / ') : label })));
       const last = lastDest();
       sel.value = choices.some((c) => c.value === last) ? last : 'downloads';
       inp.value = textOf(sel.value); inp.title = inp.value;
