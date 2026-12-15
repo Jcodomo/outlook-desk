@@ -221,6 +221,15 @@
       if (savedRange && ed.contains(savedRange.commonAncestorContainer)) range = savedRange.cloneRange();
       else range = bodyRange(ed);
       text = rangeText(range);
+      if (!text) {
+        // The boundary may sit before the user's text: fall back to the whole editor minus the signature.
+        const stop = bodyBoundary(ed);
+        const all = (ed.innerText || '').trim();
+        const sig = stop ? (stop.innerText || '').trim() : '';
+        const cut = sig && all.endsWith(sig) ? all.slice(0, all.length - sig.length).trim() : (sig && all.indexOf(sig) > 0 ? all.slice(0, all.indexOf(sig)).trim() : '');
+        try { invoke('debug_log', { msg: 'empty body: ed ' + ed.tagName + '#' + ed.id + ' len ' + all.length + ' stop ' + (stop ? stop.tagName + '#' + stop.id : 'none') + ' editors ' + editors().length }); } catch (e) {}
+        if (cut) { text = cut; range = document.createRange(); range.selectNodeContents(ed); if (stop) range.setEndBefore(stop); }
+      }
       if (!text) { say(status, 'The message is empty. Type something first.', true); return; }
     }
     last = { action, range, ed: (adjust && last && out.value.trim()) ? last.ed : ed };

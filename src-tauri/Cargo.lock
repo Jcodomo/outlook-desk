@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "outlook-desk"
-version = "0.5.8"
+version = "0.5.11"
 dependencies = [
  "keyring",
  "reqwest 0.12.28",
