@@ -79,9 +79,11 @@ pub fn layout(window: &Window) {
             if t.label == st.active {
                 let _ = wv.set_position(LogicalPosition::new(0.0, BAR_HEIGHT));
                 let _ = wv.set_size(LogicalSize::new(w, (h - BAR_HEIGHT).max(100.0)));
-                let _ = wv.show();
             } else {
-                let _ = wv.hide();
+                // Park inactive tabs off-screen instead of hiding them: WebView2 can stay
+                // blank after a hide/show cycle, and parked tabs keep their state.
+                let _ = wv.set_position(LogicalPosition::new(-20000.0, BAR_HEIGHT));
+                let _ = wv.set_size(LogicalSize::new(w, (h - BAR_HEIGHT).max(100.0)));
             }
         }
     }

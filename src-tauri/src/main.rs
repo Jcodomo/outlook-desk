@@ -234,13 +234,18 @@ fn main() {
                 LogicalSize::new(1280.0, tabs::BAR_HEIGHT),
             )?;
             tabs::open(app.handle(), OUTLOOK_URL.parse().unwrap(), INJECT_JS)?;
-            #[cfg(target_os = "windows")]
-            {
-                let _ = window_vibrancy::apply_mica(&window, None);
-            }
+            // Lay out again once the saved window size and position have been restored.
+            let w3 = window.clone();
+            std::thread::spawn(move || {
+                for ms in [300, 1500] {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    let w = w3.clone();
+                    let _ = w3.run_on_main_thread(move || tabs::layout(&w));
+                }
+            });
             let w2 = window.clone();
             window.on_window_event(move |e| {
-                if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = e {
+                if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) = e {
                     tabs::layout(&w2);
                 }
             });
