@@ -42,10 +42,32 @@ pub const DOC_TYPES: &[&str] = &[
     "Divorce Decree", "Child Support",
 ];
 
+/// The work (Business) OneDrive first, the personal one only when no work one is synced.
+/// The env var is often empty, so also look for the "OneDrive - <Company>" folder.
 pub fn onedrive_root() -> Option<PathBuf> {
-    ["OneDriveCommercial", "OneDrive", "OneDriveConsumer"].iter()
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        if let Ok(rd) = std::fs::read_dir(&home) {
+            let mut work: Vec<PathBuf> = rd.flatten().map(|e| e.path())
+                .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with("OneDrive - ")).unwrap_or(false))
+                .collect();
+            // New American Funding first, then any other work OneDrive.
+            work.sort_by_key(|p| {
+                let n = p.to_string_lossy().to_lowercase();
+                (!(n.contains("new american funding") || n.contains(" naf")), n)
+            });
+            if let Some(p) = work.into_iter().next() { return Some(p); }
+        }
+    }
+    ["OneDrive", "OneDriveConsumer"].iter()
         .filter_map(|k| std::env::var_os(k).map(PathBuf::from))
         .find(|p| p.is_dir())
+}
+
+/// Short name shown in the folder picker, e.g. "Nationwide Mortgage Bankers".
+pub fn onedrive_label() -> String {
+    onedrive_root().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .map(|n| n.strip_prefix("OneDrive - ").map(|s| format!("OneDrive ({s})")).unwrap_or(n))
+        .unwrap_or_else(|| "OneDrive".into())
 }
 
 pub fn downloads_dir() -> PathBuf {
@@ -64,8 +86,8 @@ pub fn onedrive_folders() -> Vec<String> {
         dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
         for d in dirs {
             if let Ok(rel) = d.strip_prefix(root) { out.push(rel.to_string_lossy().replace('\\', "/")); }
-            if depth < 2 { walk(root, &d, depth + 1, out); }
-            if out.len() > 400 { return; }
+            if depth < 4 { walk(root, &d, depth + 1, out); }
+            if out.len() > 5000 { return; }
         }
     }
     walk(&root, &root, 1, &mut out);

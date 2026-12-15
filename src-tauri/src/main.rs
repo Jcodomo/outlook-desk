@@ -186,8 +186,8 @@ async fn tab_duplicate(app: AppHandle, label: String) -> Result<String, String> 
 
 /// Folders for the attachment dropdown: OneDrive and the folders inside it.
 #[tauri::command]
-fn onedrive_folders() -> Vec<String> {
-    attachments::onedrive_folders()
+fn onedrive_folders() -> serde_json::Value {
+    serde_json::json!({ "label": attachments::onedrive_label(), "folders": attachments::onedrive_folders() })
 }
 
 /// The page calls this right before clicking Outlook's "Download all".

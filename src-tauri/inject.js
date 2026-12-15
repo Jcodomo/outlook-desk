@@ -602,7 +602,10 @@
   const lastDest = () => localStorage.getItem('claudeDesk.attachDest') || 'downloads';
   async function loadFolders() {
     if (folders) return folders;
-    try { folders = await invoke('onedrive_folders'); } catch (_) { folders = []; }
+    try {
+      const r = await invoke('onedrive_folders');
+      folders = { label: r.label || 'OneDrive', list: r.folders || [] };
+    } catch (_) { folders = { label: 'OneDrive', list: [] }; }
     return folders;
   }
   function attachBar(downloadAll) {
@@ -613,22 +616,85 @@
     const st = document.createElement('style');
     st.textContent = '.w{display:inline-flex;gap:4px;align-items:center;font:12px "Segoe UI",sans-serif}' +
       'button,select{font:inherit;height:26px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 8px;cursor:pointer}' +
-      'button:hover{background:#14233a}button:disabled{opacity:.5;cursor:default}select{max-width:180px}';
+      'button:hover{background:#14233a}button:disabled{opacity:.5;cursor:default}' +
+      'input{font:inherit;height:24px;width:200px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 8px;outline:none}' +
+      'input:focus{border-color:#479ef5}' +
+      '.pop{position:fixed;z-index:2147483647;max-height:300px;overflow:auto;min-width:280px;background:#0d1117;border:1px solid #2b4366;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:4px;font:12px "Segoe UI",sans-serif}' +
+      '.it{padding:5px 8px;border-radius:4px;color:#c9d4e3;cursor:pointer;white-space:nowrap}.it.on,.it:hover{background:#14233a}.it b{color:#79b8ff;font-weight:600}' +
+      '.none{padding:6px 8px;color:#7d8a9c}';
     const w = el('span', { className: 'w' });
     const bZip = el('button', { textContent: '⤓ Zip', title: 'Download all attachments as one zip, straight to Downloads' });
-    const sel = el('select', { title: 'Where Save and Rename & save put the files' });
+    // Searchable folder picker: type part of a folder name, pick from the list.
+    const sel = { value: 'downloads' };
+    const inp = el('input', { placeholder: 'Search folders…', title: 'Where Save and Rename & save put the files. Type to search your work OneDrive folders.' });
+    const pop = el('div', { className: 'pop' });
+    pop.style.display = 'none';
+    let choices = [{ value: 'downloads', text: 'Downloads' }];
+    let shown = [], hi = 0;
+    const textOf = (v) => (choices.find((c) => c.value === v) || choices[0]).text;
+    const pick = (c) => {
+      sel.value = c.value; inp.value = c.text; inp.title = c.text;
+      localStorage.setItem('claudeDesk.attachDest', c.value);
+      pop.style.display = 'none'; inp.blur();
+      setTimeout(() => { inp.scrollLeft = inp.scrollWidth; }, 0);
+    };
+    const esc = (s) => s.replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+    const render = (q) => {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      shown = choices.filter((c) => words.every((x) => c.text.toLowerCase().includes(x))).slice(0, 200);
+      hi = 0;
+      if (!shown.length) { pop.innerHTML = '<div class="none">No folder matches</div>'; return; }
+      pop.replaceChildren(...shown.map((c, i) => {
+        let h = esc(c.text);
+        words.forEach((x) => { h = h.replace(new RegExp('(' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<b>$1</b>'); });
+        const d = el('div', { className: 'it' + (i === 0 ? ' on' : '') });
+        d.innerHTML = h;
+        d.onmousedown = (e) => { e.preventDefault(); pick(c); };
+        return d;
+      }));
+    };
+    const open = () => {
+      const r = inp.getBoundingClientRect();
+      pop.style.left = r.left + 'px'; pop.style.top = (r.bottom + 4) + 'px';
+      pop.style.display = 'block';
+      render(inp.value === textOf(sel.value) ? '' : inp.value);
+    };
+    // Outlook's keyboard shortcuts (c = categorize, n = new mail…) listen high up; window
+    // capture runs before them, so keys typed in the folder search stay in the box.
+    if (!window.__claudeKeyGuard) {
+      window.__claudeKeyGuard = true;
+      ['keydown', 'keypress', 'keyup'].forEach((t) => window.addEventListener(t, (e) => {
+        const p = e.composedPath();
+        if (p[0] && p[0].tagName === 'INPUT' && p.some((n) => n.dataset && n.dataset.claudeAttach)) { e.stopImmediatePropagation(); if (t === 'keydown' && p[0].__onKey) p[0].__onKey(e); }
+      }, true));
+    }
+    inp.onfocus = () => { inp.select(); open(); };
+    inp.oninput = () => open();
+    inp.onblur = () => { pop.style.display = 'none'; inp.value = textOf(sel.value); };
+    inp.__onKey = (e) => {
+      const items = pop.querySelectorAll('.it');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!items.length) return;
+        items[hi].classList.remove('on');
+        hi = (hi + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+        items[hi].classList.add('on'); items[hi].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') { e.preventDefault(); if (shown[hi]) pick(shown[hi]); }
+      else if (e.key === 'Escape') { inp.blur(); }
+      e.stopPropagation();
+    };
     const bSave = el('button', { textContent: 'Save', title: 'Save every attachment into the chosen folder' });
     const bRen = el('button', { textContent: '✦ Rename & save', title: 'Claude reads each document and renames it with the Doc Organizer rules when it is sure, then saves it into the chosen folder' });
-    w.append(bZip, sel, bSave, bRen);
-    sr.append(st, w);
-    loadFolders().then((list) => {
-      const opts = [el('option', { value: 'downloads', textContent: 'Downloads' })];
-      list.forEach((f) => opts.push(el('option', { value: 'onedrive:' + f, textContent: f ? 'OneDrive / ' + f : 'OneDrive' })));
-      sel.replaceChildren(...opts);
-      sel.value = lastDest();
-      if (sel.selectedIndex < 0) sel.value = 'downloads';
+    w.append(bZip, inp, bSave, bRen);
+    sr.append(st, w, pop);
+    inp.value = 'Downloads';
+    loadFolders().then(({ label, list }) => {
+      choices = [{ value: 'downloads', text: 'Downloads' }].concat(
+        list.map((f) => ({ value: 'onedrive:' + f, text: f ? label + ' / ' + f.replace(/\//g, ' / ') : label })));
+      const last = lastDest();
+      sel.value = choices.some((c) => c.value === last) ? last : 'downloads';
+      inp.value = textOf(sel.value); inp.title = inp.value;
     });
-    sel.onchange = () => localStorage.setItem('claudeDesk.attachDest', sel.value);
     const go = async (mode) => {
       [bZip, bSave, bRen].forEach((b) => (b.disabled = true));
       try {
@@ -696,6 +762,149 @@
       showToast(msg, ok && /^Reading/.test(msg) ? 0 : 9000);
     });
   } catch (_) {}
+
+  // ---------- Saved searches: build a search from parts, save it, run it, newest first ----------
+  const SKEY = 'claudeDesk.savedSearches';
+  const loadSaved = () => { try { return JSON.parse(localStorage.getItem(SKEY)) || []; } catch (_) { return []; } };
+  const storeSaved = (l) => localStorage.setItem(SKEY, JSON.stringify(l));
+  if (!localStorage.getItem(SKEY)) storeSaved([
+    { name: 'Emails with attachments, last 30 days', parts: { att: true, days: '30' } },
+    { name: 'PDFs, last 90 days', parts: { type: 'pdf', att: true, days: '90' } },
+    { name: 'Pay stubs', parts: { word: 'paystub OR "pay stub"', att: true } },
+    { name: 'Bank statements', parts: { word: '"bank statement"', att: true } },
+  ]);
+  const fmtDate = (d) => (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear();
+  function buildQuery(p) {
+    const q = [];
+    if (p.word) q.push(p.word.trim());
+    if (p.from) q.push('from:' + (/\s/.test(p.from.trim()) ? '"' + p.from.trim() + '"' : p.from.trim()));
+    if (p.type) q.push('attachmentnames:' + p.type);
+    if (p.att || p.type) q.push('hasattachments:yes');
+    if (p.days) q.push('received>=' + fmtDate(new Date(Date.now() - (+p.days) * 864e5)));
+    return q.join(' ');
+  }
+  function outlookSearchBox() {
+    return document.querySelector('#topSearchInput') ||
+      [...document.querySelectorAll('input')].find((i) => /search/i.test((i.getAttribute('aria-label') || '') + ' ' + (i.placeholder || '')) && i.offsetParent && !i.closest('[data-claude-attach],#claude-host,[data-claude-search]'));
+  }
+  function runSearch(q) {
+    const box = outlookSearchBox();
+    if (!box) { showToast('Couldn’t find Outlook’s search box.', 5000); return; }
+    box.focus();
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    set.call(box, q);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    setTimeout(() => {
+      ['keydown', 'keypress', 'keyup'].forEach((t) => box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
+    }, 150);
+  }
+  // Newest first: Outlook puts a few "Top results" (by relevance) above "All results" (by date).
+  const newestFirst = () => localStorage.getItem('claudeDesk.newestFirst') !== '0';
+  function applyNewestFirst() {
+    if (!document.body) return;
+    const heads = [...document.querySelectorAll('div,span,h2,h3')].filter((n) => n.childElementCount === 0 && /^\s*Top results\s*$/i.test(n.textContent));
+    heads.forEach((h) => {
+      // Climb to the list row that holds the header, then hide rows until "All results".
+      let row = h;
+      while (row.parentElement && row.parentElement.childElementCount < 3) row = row.parentElement;
+      const hide = newestFirst();
+      for (let r = row; r; r = r.nextElementSibling) {
+        if (r !== row && /^\s*All results\s*$/i.test(r.textContent)) break;
+        r.style.display = hide ? 'none' : '';
+      }
+    });
+  }
+  setInterval(applyNewestFirst, 800);
+
+  const sHost = document.createElement('div');
+  sHost.dataset.claudeSearch = '1';
+  sHost.dataset.claudeAttach = '1'; // reuse the key guard so typing stays in our fields
+  sHost.style.cssText = 'position:fixed;z-index:2147483646;top:0;left:0';
+  const sr2 = sHost.attachShadow({ mode: 'open' });
+  const st2 = document.createElement('style');
+  st2.textContent = '*{box-sizing:border-box;font:12px "Segoe UI",sans-serif}' +
+    '.btn{height:26px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 9px;cursor:pointer}.btn:hover{background:#14233a}' +
+    '.pop{position:fixed;width:380px;background:#0d1117;border:1px solid #2b4366;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.55);padding:10px;color:#c9d4e3}' +
+    '.row{display:flex;gap:6px;align-items:center;margin:5px 0}.row label{width:86px;color:#8fa3bd}' +
+    'input,select{flex:1;height:26px;border:1px solid #2b4366;border-radius:5px;background:#0b0f15;color:#c9d4e3;padding:0 7px;outline:none}input:focus,select:focus{border-color:#479ef5}' +
+    'input[type=checkbox]{flex:0;height:auto}.h{font-weight:600;color:#e6edf3;margin:10px 0 4px}' +
+    '.q{color:#79b8ff;word-break:break-all;margin:6px 0;min-height:16px}.acts{display:flex;gap:6px;justify-content:flex-end}' +
+    '.go{background:#1f6feb;border-color:#1f6feb;color:#fff}.go:hover{background:#388bfd}' +
+    '.list{max-height:220px;overflow:auto}.it{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:5px;cursor:pointer}.it:hover{background:#14233a}' +
+    '.it span{flex:1}.x{color:#7d8a9c;padding:0 4px}.x:hover{color:#ff7b72}.empty{color:#7d8a9c;padding:4px 6px}';
+  const sBtn = el('button', { className: 'btn', textContent: '⌕ Searches', title: 'Build, save and run searches' });
+  const sPop = el('div', { className: 'pop' });
+  sPop.style.display = 'none';
+  const fWord = el('input', { placeholder: 'Borrower name, words, "exact phrase"' });
+  const fFrom = el('input', { placeholder: 'Contact name or email' });
+  const fType = el('select');
+  [['', 'Any'], ['pdf', 'PDF'], ['docx', 'Word'], ['xlsx', 'Excel'], ['jpg', 'JPG image'], ['png', 'PNG image'], ['zip', 'Zip']]
+    .forEach(([v, t]) => fType.append(el('option', { value: v, textContent: t })));
+  const fAtt = el('input', { type: 'checkbox' });
+  const fDays = el('select');
+  [['', 'Any time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']]
+    .forEach(([v, t]) => fDays.append(el('option', { value: v, textContent: t })));
+  const fNew = el('input', { type: 'checkbox' });
+  fNew.checked = newestFirst();
+  fNew.onchange = () => { localStorage.setItem('claudeDesk.newestFirst', fNew.checked ? '1' : '0'); applyNewestFirst(); };
+  const qOut = el('div', { className: 'q' });
+  const parts = () => ({ word: fWord.value, from: fFrom.value, type: fType.value, att: fAtt.checked, days: fDays.value });
+  const refreshQ = () => { qOut.textContent = buildQuery(parts()) || 'Fill in any of the boxes above.'; };
+  [fWord, fFrom].forEach((i) => { i.oninput = refreshQ; });
+  [fType, fAtt, fDays].forEach((i) => { i.onchange = refreshQ; });
+  const bRun = el('button', { className: 'btn go', textContent: 'Search' });
+  const bSaveS = el('button', { className: 'btn', textContent: 'Save search' });
+  const list = el('div', { className: 'list' });
+  const row = (label, input) => el('div', { className: 'row' }, el('label', { textContent: label }), input);
+  const go = () => { const q = buildQuery(parts()); if (!q) return; sPop.style.display = 'none'; runSearch(q); };
+  [fWord, fFrom].forEach((i) => { i.__onKey = (e) => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') sPop.style.display = 'none'; }; });
+  bRun.onclick = go;
+  bSaveS.onclick = () => {
+    const p = parts();
+    if (!buildQuery(p)) { showToast('Fill in a box first.', 3000); return; }
+    const name = [p.word, p.from && 'from ' + p.from, p.type && p.type.toUpperCase(), p.att && !p.type && 'with attachments',
+      p.days && 'last ' + p.days + ' days'].filter(Boolean).join(', ');
+    const l = loadSaved(); l.unshift({ name, parts: p }); storeSaved(l); drawList();
+    showToast('Saved: ' + name, 3000);
+  };
+  function drawList() {
+    const l = loadSaved();
+    if (!l.length) { list.replaceChildren(el('div', { className: 'empty', textContent: 'No saved searches yet.' })); return; }
+    list.replaceChildren(...l.map((s, i) => {
+      const x = el('span', { className: 'x', textContent: '✕', title: 'Remove' });
+      x.onclick = (e) => { e.stopPropagation(); const a = loadSaved(); a.splice(i, 1); storeSaved(a); drawList(); };
+      const it = el('div', { className: 'it', title: buildQuery(s.parts) }, el('span', { textContent: s.name }), x);
+      it.onclick = () => { sPop.style.display = 'none'; runSearch(buildQuery(s.parts)); };
+      return it;
+    }));
+  }
+  sPop.append(
+    el('div', { className: 'h', textContent: 'Saved searches' }), list,
+    el('div', { className: 'h', textContent: 'New search' }),
+    row('Name / words', fWord), row('From', fFrom), row('Doc type', fType), row('Attachments', fAtt), row('Date', fDays),
+    row('Newest first', fNew), qOut, el('div', { className: 'acts' }, bSaveS, bRun));
+  sr2.append(st2, sBtn, sPop);
+  sBtn.onclick = () => {
+    if (sPop.style.display !== 'none') { sPop.style.display = 'none'; return; }
+    drawList(); refreshQ();
+    const r = sBtn.getBoundingClientRect();
+    sPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 390)) + 'px'; sPop.style.top = (r.bottom + 6) + 'px';
+    sPop.style.display = 'block'; fWord.focus();
+  };
+  document.addEventListener('mousedown', (e) => { if (!e.composedPath().includes(sHost)) sPop.style.display = 'none'; });
+  function placeSearchBtn() {
+    if (!document.body) return;
+    if (!sHost.isConnected) document.body.appendChild(sHost);
+    const box = outlookSearchBox();
+    const anchor = box && (box.closest('[role="search"]') || box.parentElement);
+    if (!anchor) { sHost.style.display = 'none'; return; }
+    const r = anchor.getBoundingClientRect();
+    sHost.style.display = '';
+    sHost.style.left = (r.right + 8) + 'px';
+    sHost.style.top = (r.top + (r.height - 26) / 2) + 'px';
+  }
+  setInterval(placeSearchBtn, 1000);
+  addEventListener('resize', placeSearchBtn);
 
   const mount = () => { if (document.body && !document.getElementById('claude-host')) document.body.appendChild(host); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
