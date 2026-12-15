@@ -2,9 +2,13 @@
 //! Links that Outlook opens in a new window (OneDrive, SharePoint, attachments, web links)
 //! become new tabs here instead of separate windows. Microsoft sign-in popups stay popups,
 //! because they need their opener.
+//!
+//! Tabs other than the first (Outlook) close themselves after a stretch of inactivity to save
+//! memory. A closed tab is remembered with its place and address, and + brings it back there.
 
 use serde::Serialize;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, Window,
@@ -12,10 +16,22 @@ use tauri::{
 
 pub const BAR_HEIGHT: f64 = 36.0;
 pub const TABBAR: &str = "tabbar";
+/// A background tab that hasn't been looked at for this long is closed (and can be reopened).
+pub const IDLE_CLOSE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Serialize)]
 pub struct Tab {
     pub label: String,
+    pub title: String,
+    pub url: String,
+    #[serde(skip)]
+    pub last_seen: Option<Instant>,
+}
+
+/// A tab closed for inactivity, kept so + can restore it in the same place.
+#[derive(Clone, Serialize)]
+pub struct Closed {
+    pub index: usize,
     pub title: String,
     pub url: String,
 }
@@ -25,6 +41,7 @@ pub struct Tabs {
     pub list: Vec<Tab>,
     pub active: String,
     pub next: u32,
+    pub closed: Vec<Closed>,
 }
 
 pub type TabState = Mutex<Tabs>;
@@ -33,6 +50,7 @@ pub type TabState = Mutex<Tabs>;
 pub struct TabsView {
     pub tabs: Vec<Tab>,
     pub active: String,
+    pub closed: Vec<Closed>,
 }
 
 /// Sign-in and auth popups must stay real popups so they can talk back to their opener.
@@ -51,54 +69,58 @@ pub fn guess_title(url: &Url) -> String {
     else { host.trim_start_matches("www.").to_string() }
 }
 
-fn view(state: &Tabs) -> TabsView {
-    TabsView { tabs: state.list.clone(), active: state.active.clone() }
+pub fn snapshot(app: &AppHandle) -> TabsView {
+    let st = app.state::<TabState>();
+    let st = st.lock().unwrap();
+    TabsView { tabs: st.list.clone(), active: st.active.clone(), closed: st.closed.clone() }
 }
 
 pub fn emit(app: &AppHandle) {
-    let st = app.state::<TabState>();
-    let v = view(&st.lock().unwrap());
-    let _ = app.emit_to(TABBAR, "tabs-changed", v);
+    let _ = app.emit_to(TABBAR, "tabs-changed", snapshot(app));
 }
 
-/// Places the tab bar and the active tab; hides the rest.
+/// Places the tab bar and the active tab; parks the rest off-screen.
+/// The lock is released before touching any webview: moving a webview can raise window
+/// events that call back into this function.
 pub fn layout(window: &Window) {
     let app = window.app_handle();
     let Ok(size) = window.inner_size() else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
     let w = size.width as f64 / scale;
     let h = size.height as f64 / scale;
+    if w < 50.0 || h < 50.0 { return; } // minimized
+    let (labels, active) = {
+        let st = app.state::<TabState>();
+        let st = st.lock().unwrap();
+        (st.list.iter().map(|t| t.label.clone()).collect::<Vec<_>>(), st.active.clone())
+    };
     if let Some(bar) = app.get_webview(TABBAR) {
         let _ = bar.set_position(LogicalPosition::new(0.0, 0.0));
         let _ = bar.set_size(LogicalSize::new(w, BAR_HEIGHT));
     }
-    let st = app.state::<TabState>();
-    let st = st.lock().unwrap();
-    for t in &st.list {
-        if let Some(wv) = app.get_webview(&t.label) {
-            if t.label == st.active {
-                let _ = wv.set_position(LogicalPosition::new(0.0, BAR_HEIGHT));
-                let _ = wv.set_size(LogicalSize::new(w, (h - BAR_HEIGHT).max(100.0)));
-            } else {
-                // Park inactive tabs off-screen instead of hiding them: WebView2 can stay
-                // blank after a hide/show cycle, and parked tabs keep their state.
-                let _ = wv.set_position(LogicalPosition::new(-20000.0, BAR_HEIGHT));
-                let _ = wv.set_size(LogicalSize::new(w, (h - BAR_HEIGHT).max(100.0)));
-            }
+    let body = LogicalSize::new(w, (h - BAR_HEIGHT).max(100.0));
+    for label in labels {
+        if let Some(wv) = app.get_webview(&label) {
+            // Inactive tabs stay alive off-screen: WebView2 can stay blank after hide/show.
+            let x = if label == active { 0.0 } else { -20000.0 };
+            let _ = wv.set_position(LogicalPosition::new(x, BAR_HEIGHT));
+            let _ = wv.set_size(body);
         }
     }
 }
 
-/// Opens `url` in a new tab and switches to it.
-pub fn open(app: &AppHandle, url: Url, inject: &'static str) -> Result<String, String> {
+/// Opens `url` in a new tab at `index` (end if None). Switches to it when `focus` is set.
+pub fn open_at(app: &AppHandle, url: Url, inject: &'static str, index: Option<usize>, focus: bool) -> Result<String, String> {
     let window = app.get_window("main").ok_or("no main window")?;
     let label = {
         let st = app.state::<TabState>();
         let mut st = st.lock().unwrap();
         st.next += 1;
         let label = format!("tab-{}", st.next);
-        st.list.push(Tab { label: label.clone(), title: guess_title(&url), url: url.to_string() });
-        st.active = label.clone();
+        let tab = Tab { label: label.clone(), title: guess_title(&url), url: url.to_string(), last_seen: Some(Instant::now()) };
+        let i = index.unwrap_or(st.list.len()).min(st.list.len());
+        st.list.insert(i, tab);
+        if focus || st.active.is_empty() { st.active = label.clone(); }
         label
     };
     let app_nw = app.clone();
@@ -113,26 +135,27 @@ pub fn open(app: &AppHandle, url: Url, inject: &'static str) -> Result<String, S
                 return NewWindowResponse::Allow;
             }
             let app = app_nw.clone();
-            let _ = app_nw.run_on_main_thread(move || { let _ = open(&app, u, inject); });
+            let _ = app_nw.run_on_main_thread(move || { let _ = open_at(&app, u, inject, None, true); });
             NewWindowResponse::Deny
         })
         .on_document_title_changed(move |wv: Webview, title: String| {
-            set_title(&app_title, wv.label(), Some(title), None);
+            update(&app_title, wv.label(), Some(title), None);
         })
         .on_page_load(move |wv, p| {
             if p.event() == PageLoadEvent::Finished {
-                set_title(&app_load, wv.label(), None, Some(p.url().to_string()));
+                update(&app_load, wv.label(), None, Some(p.url().to_string()));
             }
         });
+    // Start off-screen; layout() moves it into place if it is the active tab.
     window
-        .add_child(builder, LogicalPosition::new(0.0, BAR_HEIGHT), LogicalSize::new(800.0, 600.0))
+        .add_child(builder, LogicalPosition::new(-20000.0, BAR_HEIGHT), LogicalSize::new(1200.0, 800.0))
         .map_err(|e| e.to_string())?;
     layout(&window);
     emit(app);
     Ok(label)
 }
 
-fn set_title(app: &AppHandle, label: &str, title: Option<String>, url: Option<String>) {
+fn update(app: &AppHandle, label: &str, title: Option<String>, url: Option<String>) {
     {
         let st = app.state::<TabState>();
         let mut st = st.lock().unwrap();
@@ -148,21 +171,31 @@ pub fn select(app: &AppHandle, label: &str) {
     {
         let st = app.state::<TabState>();
         let mut st = st.lock().unwrap();
-        if st.list.iter().any(|t| t.label == label) { st.active = label.to_string(); }
+        if !st.list.iter().any(|t| t.label == label) { return; }
+        let now = Instant::now();
+        let prev = st.active.clone();
+        for t in st.list.iter_mut() {
+            if t.label == prev || t.label == label { t.last_seen = Some(now); }
+        }
+        st.active = label.to_string();
     }
     if let Some(w) = app.get_window("main") { layout(&w); }
     if let Some(wv) = app.get_webview(label) { let _ = wv.set_focus(); }
     emit(app);
 }
 
-/// Closes a tab. The first (Outlook) tab can't be closed.
-pub fn close(app: &AppHandle, label: &str) {
+/// Closes a tab. The first (Outlook) tab can't be closed. `remember` keeps it for +.
+pub fn close(app: &AppHandle, label: &str, remember: bool) {
     let next_active = {
         let st = app.state::<TabState>();
         let mut st = st.lock().unwrap();
         let Some(i) = st.list.iter().position(|t| t.label == label) else { return };
         if i == 0 { return; }
-        st.list.remove(i);
+        let t = st.list.remove(i);
+        if remember {
+            st.closed.retain(|c| c.url != t.url);
+            st.closed.push(Closed { index: i, title: t.title, url: t.url });
+        }
         if st.active == label {
             let j = i.min(st.list.len() - 1);
             st.active = st.list[j].label.clone();
@@ -173,6 +206,34 @@ pub fn close(app: &AppHandle, label: &str) {
     select(app, &next_active);
 }
 
-pub fn snapshot(app: &AppHandle) -> TabsView {
-    view(&app.state::<TabState>().lock().unwrap())
+/// Brings back the most recently idle-closed tab in its old place. Returns false if none.
+pub fn reopen(app: &AppHandle, inject: &'static str) -> Result<bool, String> {
+    let c = {
+        let st = app.state::<TabState>();
+        let mut st = st.lock().unwrap();
+        st.closed.pop()
+    };
+    let Some(c) = c else { return Ok(false) };
+    let url = c.url.parse::<Url>().map_err(|e| e.to_string())?;
+    open_at(app, url, inject, Some(c.index), true)?;
+    Ok(true)
+}
+
+/// Closes background tabs (never the first) that haven't been looked at for IDLE_CLOSE.
+pub fn start_idle_sweeper(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let stale: Vec<String> = {
+            let st = app.state::<TabState>();
+            let st = st.lock().unwrap();
+            st.list.iter().skip(1)
+                .filter(|t| t.label != st.active && t.last_seen.map(|s| s.elapsed() >= IDLE_CLOSE).unwrap_or(false))
+                .map(|t| t.label.clone())
+                .collect()
+        };
+        for label in stale {
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || close(&a, &label, true));
+        }
+    });
 }

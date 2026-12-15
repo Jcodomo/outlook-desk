@@ -12,6 +12,7 @@ fn main() {
             "tab_select",
             "tab_close",
             "tab_new",
+            "tab_reopen",
             "instance_mode_get",
             "instance_mode_set",
         ]),

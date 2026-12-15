@@ -165,7 +165,13 @@ fn tab_select(app: AppHandle, label: String) {
 
 #[tauri::command]
 fn tab_close(app: AppHandle, label: String) {
-    tabs::close(&app, &label);
+    tabs::close(&app, &label, false);
+}
+
+/// Brings back the tab that closed for inactivity, in its old place. False if there is none.
+#[tauri::command]
+fn tab_reopen(app: AppHandle) -> Result<bool, String> {
+    tabs::reopen(&app, INJECT_JS)
 }
 
 /// Opens a new tab: "outlook", "onedrive" or an https URL.
@@ -177,7 +183,7 @@ fn tab_new(app: AppHandle, what: String) -> Result<String, String> {
         u if u.starts_with("https://") => u.to_string(),
         _ => return Err("Only https links can open in a tab.".into()),
     };
-    tabs::open(&app, url.parse::<Url>().map_err(|e| e.to_string())?, INJECT_JS)
+    tabs::open_at(&app, url.parse::<Url>().map_err(|e| e.to_string())?, INJECT_JS, None, true)
 }
 
 /// The instance setting lives outside settings.json so it can be read before the app starts.
@@ -220,11 +226,11 @@ fn main() {
         .manage(tabs::TabState::default())
         .invoke_handler(tauri::generate_handler![
             claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
-            tabs_get, tab_select, tab_close, tab_new, instance_mode_get, instance_mode_set
+            tabs_get, tab_select, tab_close, tab_new, tab_reopen, instance_mode_get, instance_mode_set
         ])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
-                .title("Outlook")
+                .title("Outlook Desk")
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(800.0, 500.0)
                 .build()?;
@@ -233,7 +239,10 @@ fn main() {
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(1280.0, tabs::BAR_HEIGHT),
             )?;
-            tabs::open(app.handle(), OUTLOOK_URL.parse().unwrap(), INJECT_JS)?;
+            // Outlook first and active; OneDrive second, loading in the background.
+            tabs::open_at(app.handle(), OUTLOOK_URL.parse().unwrap(), INJECT_JS, None, true)?;
+            tabs::open_at(app.handle(), ONEDRIVE_URL.parse().unwrap(), INJECT_JS, None, false)?;
+            tabs::start_idle_sweeper(app.handle().clone());
             // Lay out again once the saved window size and position have been restored.
             let w3 = window.clone();
             std::thread::spawn(move || {

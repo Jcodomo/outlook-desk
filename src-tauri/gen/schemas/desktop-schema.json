@@ -237,6 +237,12 @@
           "markdownDescription": "Enables the tab_new command without any pre-configured scope."
         },
         {
+          "description": "Enables the tab_reopen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tab-reopen",
+          "markdownDescription": "Enables the tab_reopen command without any pre-configured scope."
+        },
+        {
           "description": "Enables the tab_select command without any pre-configured scope.",
           "type": "string",
           "const": "allow-tab-select",
@@ -307,6 +313,12 @@
           "type": "string",
           "const": "deny-tab-new",
           "markdownDescription": "Denies the tab_new command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tab_reopen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tab-reopen",
+          "markdownDescription": "Denies the tab_reopen command without any pre-configured scope."
         },
         {
           "description": "Denies the tab_select command without any pre-configured scope.",

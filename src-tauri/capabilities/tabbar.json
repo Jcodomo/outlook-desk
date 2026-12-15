@@ -8,6 +8,7 @@
     "allow-tab-select",
     "allow-tab-close",
     "allow-tab-new",
+    "allow-tab-reopen",
     "allow-instance-mode-get",
     "allow-instance-mode-set"
   ]

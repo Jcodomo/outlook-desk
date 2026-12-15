@@ -61,10 +61,18 @@
     btn.setAttribute('aria-expanded', 'false');
   }
 
-  document.getElementById('plus').onclick = (e) => popup(e.currentTarget, [
+  // + brings back a tab that closed for inactivity (same place, same page); otherwise it
+  // offers new tabs. Right-click + always shows the menu.
+  const plusMenu = (btn) => popup(btn, [
     { text: 'New Outlook tab', action: () => invoke('tab_new', { what: 'outlook' }) },
     { text: 'Open OneDrive', action: () => invoke('tab_new', { what: 'onedrive' }) },
   ]);
+  const plus = document.getElementById('plus');
+  plus.onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!(await invoke('tab_reopen'))) plusMenu(btn);
+  };
+  plus.oncontextmenu = (e) => { e.preventDefault(); plusMenu(e.currentTarget); };
   document.getElementById('more').onclick = async (e) => {
     const mode = await invoke('instance_mode_get');
     popup(e.currentTarget, [
@@ -74,8 +82,16 @@
     ]);
   };
 
-  T.event.listen('tabs-changed', (e) => render(e.payload));
-  invoke('tabs_get').then(render);
+  function paint(v) {
+    render(v);
+    const last = v.closed[v.closed.length - 1];
+    plus.title = last ? 'Reopen ' + last.title + ' (right-click for more)' : 'New tab (Outlook, OneDrive)';
+  }
+  const sync = () => invoke('tabs_get').then(paint).catch((err) => { tabsEl.textContent = 'Tabs error: ' + err; });
+  T.event.listen('tabs-changed', (e) => paint(e.payload));
+  sync();
+  // Safety net in case an update event is missed.
+  setInterval(sync, 3000);
 </script>
 </body>
 </html>
