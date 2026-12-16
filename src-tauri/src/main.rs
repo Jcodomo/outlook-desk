@@ -217,8 +217,8 @@ fn cloud_result(app: AppHandle, id: u64, ok: bool, name: String, err: String) {
 
 /// OneDrive tab: the folders it can see in the work OneDrive.
 #[tauri::command]
-fn cloud_folders_set(root: String, folders: Vec<String>) {
-    cloud::set_folders(root, folders)
+fn cloud_folders_set(root: String, folders: Vec<String>, shortcuts: Option<std::collections::HashMap<String, String>>) {
+    cloud::set_folders(root, folders, shortcuts.unwrap_or_default())
 }
 
 /// The page calls this right before clicking Outlook's "Download all".

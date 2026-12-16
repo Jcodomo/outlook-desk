@@ -23,33 +23,76 @@
   }
   const q = (p) => encodeURIComponent(p.replace(/'/g, "''"));
   const J = { Accept: 'application/json;odata=nometadata' };
-  let digest = null, digestAt = 0;
-  async function getDigest() {
-    if (digest && Date.now() - digestAt < 20 * 60e3) return digest;
-    const r = await fetch(web + '/_api/contextinfo', { method: 'POST', headers: J, credentials: 'include' });
+  const log = (msg) => invoke('debug_log', { msg: 'onedrive: ' + msg }).catch(() => {});
+  // The site a server-relative path belongs to (yours, or a coworker's for shared folders).
+  const webOf = (path) => location.origin + ((path.match(/^\/(personal|sites|teams)\/[^/]+/i) || [''])[0]);
+  const digests = {};
+  async function getDigest(w) {
+    const d = digests[w];
+    if (d && Date.now() - d.at < 20 * 60e3) return d.v;
+    const r = await fetch(w + '/_api/contextinfo', { method: 'POST', headers: J, credentials: 'include' });
     if (!r.ok) throw new Error('sign-in check failed (' + r.status + ')');
-    digest = (await r.json()).FormDigestValue; digestAt = Date.now();
-    return digest;
+    digests[w] = { v: (await r.json()).FormDigestValue, at: Date.now() };
+    return digests[w].v;
   }
   async function subfolders(path) {
-    const r = await fetch(web + "/_api/web/GetFolderByServerRelativeUrl('" + q(path) + "')/Folders?$select=Name,ServerRelativeUrl&$top=5000", { headers: J, credentials: 'include' });
+    const r = await fetch(webOf(path) + "/_api/web/GetFolderByServerRelativeUrl('" + q(path) + "')/Folders?$select=Name,ServerRelativeUrl&$top=5000", { headers: J, credentials: 'include' });
     if (!r.ok) return [];
-    return ((await r.json()).value || []).filter((f) => !(path === root && f.Name === 'Forms'));
+    const libRoot = /^\/(personal|sites|teams)\/[^/]+\/[^/]+$/i.test(path);
+    return ((await r.json()).value || []).filter((f) => !(libRoot && f.Name === 'Forms'));
+  }
+  // Folders shared with you and added to My files ("Add shortcut to My files").
+  async function shortcuts() {
+    try {
+      const H = { Accept: 'application/json', Prefer: 'Include-Feature=AddToOneDrive' };
+      const r = await fetch(web + '/_api/v2.1/drive/root/children?$top=999', { headers: H, credentials: 'include' });
+      if (!r.ok) { log('shortcut list ' + r.status); return []; }
+      const v = (await r.json()).value || [];
+      const out = [];
+      for (const i of v.filter((x) => x.remoteItem && x.remoteItem.folder)) {
+        let url = i.remoteItem.webUrl;
+        const ri = i.remoteItem, drive = ri.parentReference && ri.parentReference.driveId;
+        if (!url && drive) {
+          // The shortcut doesn't carry the address: ask the shared item itself.
+          const t = await fetch(web + '/_api/v2.1/drives/' + encodeURIComponent(drive) + '/items/' + encodeURIComponent(ri.id) + '?$select=webUrl', { headers: H, credentials: 'include' });
+          if (t.ok) url = (await t.json()).webUrl;
+          else log('shortcut lookup ' + i.name + ' ' + t.status);
+        }
+        if (url) out.push({ name: i.name.replace(/_'s /, "'s "), path: decodeURIComponent(new URL(url).pathname).replace(/\/$/, '') });
+      }
+      log('shortcuts ' + out.map((s) => s.name + ' -> ' + s.path).join(' | '));
+      return out;
+    } catch (e) { log('shortcut error ' + e); return []; }
+  }
+  async function walk(top, prefix, out) {
+    let level = [top];
+    for (let depth = 0; depth < 5 && level.length && out.length < 6000; depth++) {
+      const next = [];
+      for (let i = 0; i < level.length; i += 8) {
+        const got = await Promise.all(level.slice(i, i + 8).map(subfolders));
+        got.flat().forEach((f) => {
+          const rel = f.ServerRelativeUrl.slice(top.length + 1);
+          out.push(prefix ? prefix + '/' + rel : rel);
+          next.push(f.ServerRelativeUrl);
+        });
+      }
+      level = next;
+    }
   }
   async function listFolders() {
     await findSite();
     const out = [];
-    let level = [root];
-    for (let depth = 0; depth < 5 && level.length && out.length < 5000; depth++) {
-      const next = [];
-      for (let i = 0; i < level.length; i += 8) {
-        const got = await Promise.all(level.slice(i, i + 8).map(subfolders));
-        got.flat().forEach((f) => { out.push(f.ServerRelativeUrl.slice(root.length + 1)); next.push(f.ServerRelativeUrl); });
-      }
-      level = next;
+    await walk(root, '', out);
+    const shared = await shortcuts();
+    const map = {};
+    for (const s of shared) {
+      map[s.name] = s.path;
+      out.push(s.name);
+      await walk(s.path, s.name, out);
     }
     out.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-    await invoke('cloud_folders_set', { root, folders: out });
+    await invoke('cloud_folders_set', { root, folders: out, shortcuts: map });
+    log('folders ' + out.length);
   }
   const suffixed = (name, n) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) + ' (' + n + ')' + name.slice(i) : name + ' (' + n + ')'; };
   async function upload(it) {
@@ -57,8 +100,9 @@
     const body = await invoke('cloud_file', { id: it.id });
     for (let n = 1; n < 50; n++) {
       const name = n === 1 ? it.name : suffixed(it.name, n);
-      const r = await fetch(web + "/_api/web/GetFolderByServerRelativeUrl('" + q(it.folder) + "')/Files/add(url='" + q(name) + "',overwrite=false)", {
-        method: 'POST', credentials: 'include', headers: Object.assign({ 'X-RequestDigest': await getDigest() }, J), body,
+      const w = webOf(it.folder);
+      const r = await fetch(w + "/_api/web/GetFolderByServerRelativeUrl('" + q(it.folder) + "')/Files/add(url='" + q(name) + "',overwrite=false)", {
+        method: 'POST', credentials: 'include', headers: Object.assign({ 'X-RequestDigest': await getDigest(w) }, J), body,
       });
       if (r.ok) return name;
       const t = await r.text();
@@ -701,12 +745,12 @@
     const sr = host.attachShadow({ mode: 'open' });
     const st = document.createElement('style');
     st.textContent = '.w{display:inline-flex;gap:4px;align-items:center;font:12px "Segoe UI",sans-serif}' +
-      'button,select{font:inherit;height:26px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 8px;cursor:pointer}' +
-      'button:hover{background:#14233a}button:disabled{opacity:.5;cursor:default}' +
-      'input{font:inherit;height:24px;width:200px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 8px;outline:none}' +
+      'button,select{font:inherit;height:26px;border:1px solid #b9c6d6;border-radius:5px;background:#ffffff;color:#1b2a3d;padding:0 8px;cursor:pointer}' +
+      'button:hover{background:#e8eef6}button:disabled{opacity:.5;cursor:default}' +
+      'input{font:inherit;height:24px;width:200px;border:1px solid #b9c6d6;border-radius:5px;background:#ffffff;color:#1b2a3d;padding:0 8px;outline:none}' +
       'input:focus{border-color:#479ef5}' +
-      '.pop{position:fixed;z-index:2147483647;max-height:300px;overflow:auto;min-width:280px;background:#0d1117;border:1px solid #2b4366;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:4px;font:12px "Segoe UI",sans-serif}' +
-      '.it{padding:5px 8px;border-radius:4px;color:#c9d4e3;cursor:pointer;white-space:nowrap}.it.on,.it:hover{background:#14233a}.it b{color:#79b8ff;font-weight:600}' +
+      '.pop{position:fixed;z-index:2147483647;max-height:210px;overflow:auto;min-width:280px;background:#ffffff;border:1px solid #b9c6d6;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:4px;font:12px "Segoe UI",sans-serif}' +
+      '.it{padding:5px 8px;border-radius:4px;color:#1b2a3d;cursor:pointer;white-space:nowrap}.it.on,.it:hover{background:#e8eef6}.it b{color:#0b5cad;font-weight:600}' +
       '.none{padding:6px 8px;color:#7d8a9c}';
     const w = el('span', { className: 'w' });
     const bZip = el('button', { textContent: '⤓ Zip', title: 'Download all attachments as one zip, straight to Downloads' });
@@ -721,20 +765,32 @@
     const pick = (c) => {
       sel.value = c.value; inp.value = c.text; inp.title = c.text;
       localStorage.setItem('claudeDesk.attachDest', c.value);
+      const rec = JSON.parse(localStorage.getItem('claudeDesk.recentDests') || '[]').filter((v) => v !== c.value);
+      rec.unshift(c.value); localStorage.setItem('claudeDesk.recentDests', JSON.stringify(rec.slice(0, 8)));
       pop.style.display = 'none'; inp.blur();
       setTimeout(() => { inp.scrollLeft = inp.scrollWidth; }, 0);
     };
     const esc = (s) => s.replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
     const render = (q) => {
       const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-      shown = choices.filter((c) => words.every((x) => c.text.toLowerCase().includes(x))).slice(0, 200);
+      if (!words.length) {
+        // Nothing typed: recent folders first, then Downloads.
+        const rec = JSON.parse(localStorage.getItem('claudeDesk.recentDests') || '[]');
+        shown = rec.map((v) => choices.find((c) => c.value === v)).filter(Boolean);
+        if (!shown.some((c) => c.value === 'downloads')) shown.push(choices[0]);
+      } else shown = choices.filter((c) => words.every((x) => c.text.toLowerCase().includes(x))).slice(0, 25);
       hi = 0;
-      if (!shown.length) { pop.innerHTML = '<div class="none">No folder matches</div>'; return; }
+      if (!shown.length) { pop.replaceChildren(el('div', { className: 'none', textContent: 'No folder matches' })); return; }
       pop.replaceChildren(...shown.map((c, i) => {
-        let h = esc(c.text);
-        words.forEach((x) => { h = h.replace(new RegExp('(' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<b>$1</b>'); });
+        // Mark matched characters, then build bold/plain runs (no HTML strings).
+        const low = c.text.toLowerCase(), mark = new Array(c.text.length).fill(false);
+        words.forEach((x) => { for (let p = low.indexOf(x); p >= 0; p = low.indexOf(x, p + 1)) mark.fill(true, p, p + x.length); });
         const d = el('div', { className: 'it' + (i === 0 ? ' on' : '') });
-        d.innerHTML = h;
+        for (let s = 0; s < c.text.length;) {
+          let e = s; while (e < c.text.length && mark[e] === mark[s]) e++;
+          d.append(mark[s] ? el('b', { textContent: c.text.slice(s, e) }) : document.createTextNode(c.text.slice(s, e)));
+          s = e;
+        }
         d.onmousedown = (e) => { e.preventDefault(); pick(c); };
         return d;
       }));
@@ -818,17 +874,57 @@
   let lastAttachLog = '';
   function mountAttachBars() {
     const hits = findDownloadAll();
-    const sig = hits.length + ':' + hits.map((b) => b.tagName + '|' + (b.getAttribute('aria-label') || '') + '|' + (b.textContent || '').trim().slice(0, 40)).join(';');
+    const sig = hits.length + ':' + hits.map((b) => b.tagName + '|' + (b.getAttribute('aria-label') || '') + '|' + (b.textContent || '').trim().slice(0, 40)).join(';') + '#' + [...document.querySelectorAll('[title]')].filter((n) => /\.(pdf|docx?|xlsx?|jpe?g|png)$/i.test(n.getAttribute('title') || '')).map((n) => n.getAttribute('title')).join(',');
     if (sig !== lastAttachLog) {
       lastAttachLog = sig;
       const near = [...document.querySelectorAll('button,[role="button"]')].filter((b) => /download|onedrive|attachment/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || ''))).slice(0, 12)
         .map((b) => b.tagName + '[' + (b.getAttribute('aria-label') || '') + '](' + (b.textContent || '').trim().slice(0, 40) + ')').join(' ; ');
-      invoke('debug_log', { msg: 'attach hits ' + sig + ' || related buttons: ' + near }).catch(() => {});
+      const files = [...document.querySelectorAll('[aria-label],[title]')].filter((n) => /\.(pdf|docx?|xlsx?|jpe?g|png|zip|csv|txt)\b/i.test((n.getAttribute('aria-label') || '') + (n.getAttribute('title') || '')))
+        .slice(0, 8).map((n) => n.tagName + ' role=' + n.getAttribute('role') + ' [' + (n.getAttribute('aria-label') || n.getAttribute('title')).slice(0, 60) + '] kids:' +
+          [...n.querySelectorAll('button,[role="button"]')].map((b) => b.getAttribute('aria-label') || b.textContent.trim().slice(0, 20)).join('/')).join(' ; ');
+      let scope = hits[0];
+      while (scope && scope.parentElement && !scope.querySelector('[title$=".pdf"],[title$=".PDF"],[title$=".docx"],[title$=".jpg"],[title$=".png"],[title$=".xlsx"]')) scope = scope.parentElement;
+      const main = document.querySelector('[role="main"]');
+      const fn = [...document.querySelectorAll('[title]')].filter((n) => /\.(pdf|docx?|xlsx?|jpe?g|png|zip|csv|txt)$/i.test(n.getAttribute('title') || '')).pop();
+      let chain = '';
+      for (let a = fn, i = 0; a && i < 7; a = a.parentElement, i++) {
+        chain += ' ^' + a.tagName + ' role=' + a.getAttribute('role') + ' aria=' + (a.getAttribute('aria-label') || '').slice(0, 50) +
+          ' btns=' + [...a.querySelectorAll('button,[role="button"]')].slice(0, 6).map((b) => (b.getAttribute('aria-label') || b.textContent.trim()).slice(0, 30)).join('/');
+      }
+      invoke('debug_log', { msg: 'attach hits ' + sig + ' || related buttons: ' + near + ' || file nodes: ' + files + ' || chain: ' + chain }).catch(() => {});
     }
     hits.forEach((b) => {
       const next = b.nextElementSibling;
       if (next && next.dataset && next.dataset.claudeAttach) return;
       b.after(attachBar(b));
+    });
+    // One attachment: Outlook shows no "Download all", so use the card's More actions > Download.
+    const cards = [...document.querySelectorAll('[role="option"][aria-label]')]
+      .filter((o) => /\.[a-z0-9]{2,5} Open /i.test(o.getAttribute('aria-label')) && o.querySelector('button[aria-label="More actions"]'));
+    const groups = new Map();
+    cards.forEach((o) => { const g = o.closest('[role="listbox"]') || o.parentElement; groups.set(g, (groups.get(g) || []).concat(o)); });
+    groups.forEach((opts, g) => {
+      if (opts.length !== 1 || !g || !g.parentElement) return;
+      if (g.parentElement.querySelector(':scope > [data-claude-attach]')) return;
+      // Skip when this message already has a Download all (several attachments).
+      const box = g.parentElement.parentElement || g.parentElement;
+      if (hits.some((h) => box.contains(h))) return;
+      const card = opts[0];
+      const proxy = {
+        click: async () => {
+          card.querySelector('button[aria-label="More actions"]').click();
+          for (let i = 0; i < 25; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            const item = [...document.querySelectorAll('[role="menuitem"]')].find((m) => /(^|[^a-z])Download\s*$/i.test(m.textContent.trim()) && !/all/i.test(m.textContent));
+            if (item) { item.click(); return; }
+          }
+          showToast('Couldn’t find Download for this attachment.', 5000);
+        },
+      };
+      const bar = attachBar(proxy);
+      bar.style.display = 'flex';
+      bar.style.margin = '6px 0';
+      g.after(bar);
     });
   }
   // Re-check when Outlook redraws the reading pane, plus a slow timer as a safety net.

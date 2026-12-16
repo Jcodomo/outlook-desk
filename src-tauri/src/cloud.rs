@@ -54,8 +54,22 @@ fn folders_file() -> PathBuf {
 }
 
 /// Saved by the OneDrive tab: the library root (e.g. /personal/x/Documents) and folders under it.
-pub fn set_folders(root: String, folders: Vec<String>) {
-    let _ = std::fs::write(folders_file(), serde_json::json!({ "root": root, "folders": folders }).to_string());
+pub fn set_folders(root: String, folders: Vec<String>, shortcuts: HashMap<String, String>) {
+    let _ = std::fs::write(folders_file(), serde_json::json!({ "root": root, "folders": folders, "shortcuts": shortcuts }).to_string());
+}
+
+/// Server path for a picker folder: under your library, or inside a shared-folder shortcut.
+fn server_path(root: &str, rel: &str) -> String {
+    if rel.is_empty() { return root.to_string(); }
+    let (first, rest) = rel.split_once('/').unwrap_or((rel, ""));
+    let shortcut = std::fs::read_to_string(folders_file()).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["shortcuts"][first].as_str().map(String::from));
+    match shortcut {
+        Some(base) if rest.is_empty() => base,
+        Some(base) => format!("{base}/{rest}"),
+        None => format!("{root}/{rel}"),
+    }
 }
 
 /// (root, folders relative to root) last reported by the OneDrive tab.
@@ -75,7 +89,7 @@ fn has_onedrive_tab(app: &AppHandle) -> bool {
 /// Queues files for upload into `rel` (a folder relative to the library root).
 pub fn enqueue(app: &AppHandle, tab: &str, files: Vec<(PathBuf, String)>, rel: &str, note: String, inject: &'static str) -> Result<String, String> {
     let (root, _) = folders().ok_or("Open the OneDrive tab once so the app can see your NAF OneDrive folders.")?;
-    let folder = if rel.is_empty() { root.clone() } else { format!("{root}/{rel}") };
+    let folder = server_path(&root, rel);
     let shown = if rel.is_empty() { LABEL.to_string() } else { format!("{LABEL} / {rel}") };
     let n = files.len();
     {
