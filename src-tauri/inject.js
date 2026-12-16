@@ -4,14 +4,12 @@
   if (window.top !== window || window.__claudeMotion) return;
   window.__claudeMotion = true;
   const css = `
-    html{animation:cdPage .14s ease-out both}
-    @keyframes cdPage{from{opacity:0}to{opacity:1}}
     [role="dialog"],[role="alertdialog"],.ms-Modal,.ms-Panel,.ms-Callout,.ms-Layer,.fui-DialogSurface,.fui-Popover,
     [class*="FilePreview"],[class*="filePreview"],[class*="AttachmentPreview"],[data-app-section*="Preview"]{
       animation-duration:.12s!important;transition-duration:.12s!important;animation-delay:0s!important;transition-delay:0s!important;
       will-change:transform,opacity;backface-visibility:hidden}
     [role="dialog"] *,.ms-Modal *,.ms-Panel *,.fui-DialogSurface *{animation-delay:0s!important}
-    @media (prefers-reduced-motion: reduce){html{animation:none}}`;
+    `;
   const add = () => {
     if (document.getElementById('claude-motion')) return;
     const st = document.createElement('style'); st.id = 'claude-motion'; st.textContent = css;
@@ -592,9 +590,10 @@
   // ---------- Quick menu on selected text (Outlook's own right-click menu is untouched) ----------
   const qStyle = el('style');
   qStyle.textContent = `
-    .chip{position:fixed;z-index:2147483647;border:1px solid rgba(71,158,245,.35);border-radius:50%;width:22px;height:22px;padding:0;
-      background:rgba(71,158,245,.12);color:#479ef5;font-size:13px;line-height:20px;cursor:pointer;opacity:.6;backdrop-filter:blur(6px)}
-    .chip:hover{opacity:1;background:rgba(71,158,245,.25)}
+    .chip{position:fixed;z-index:2147483647;border:1px solid #9fc3ea;border-radius:13px;height:26px;padding:0 10px;
+      background:#fff;color:#0b5cad;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 3px 10px rgba(16,32,56,.18);
+      animation:cdq .11s cubic-bezier(.2,.8,.2,1)}
+    .chip:hover{background:#eef4fb;border-color:#0b5cad}
     .chip[hidden],.qm[hidden],.toast[hidden]{display:none}
     .qm{position:fixed;z-index:2147483647;width:250px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;max-height:75vh;overflow:auto;
       padding:6px;box-shadow:0 8px 24px rgba(15,60,110,.22);font-size:13px;backdrop-filter:blur(14px) saturate(1.3)}
@@ -611,7 +610,7 @@
     .toast{position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);background:#323130;color:#fff;
       padding:7px 14px;border-radius:6px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
   `;
-  const chip = el('button', { className: 'chip', textContent: '✦', title: 'Claude: rewrite, adjust or fix this text', hidden: true });
+  const chip = el('button', { className: 'chip', textContent: '✦ Claude', title: 'Claude: rewrite, adjust or fix this text', hidden: true });
   const qm = el('div', { className: 'qm', hidden: true });
   const toast = el('div', { className: 'toast', hidden: true });
   root.append(qStyle, chip, qm, toast);
@@ -702,8 +701,9 @@
     if (!ed || ed.closest('#claude-host') || !editors().includes(ed) || !r.toString().trim()) { if (qm.hidden) chip.hidden = true; return; }
     qRange = r.cloneRange(); qEditor = ed;
     const rect = r.getBoundingClientRect();
-    chip.style.left = Math.min(rect.right + 4, innerWidth - 40) + 'px';
-    chip.style.top = Math.max(4, rect.top - 26) + 'px';
+    chip.style.left = Math.min(rect.right + 4, innerWidth - 90) + 'px';
+    // Below the selection: Outlook's own format toolbar sits above it in the browser top layer.
+    chip.style.top = Math.min(innerHeight - 30, rect.bottom + 6) + 'px';
     qm.hidden = true;
     chip.hidden = false;
   }
@@ -986,15 +986,26 @@
     { name: 'Bank statements', parts: { word: '"bank statement"', att: true } },
   ]);
   const fmtDate = (d) => (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear();
+  const isoToUs = (v) => { const [y, m, d] = v.split('-'); return (+m) + '/' + (+d) + '/' + y; };
+  const quote = (v) => (/\s/.test(v) && !/^".*"$/.test(v) ? '"' + v + '"' : v);
   function buildQuery(p) {
     const q = [];
-    if (p.word) q.push(p.word.trim());
-    if (p.from) q.push('from:' + (/\s/.test(p.from.trim()) ? '"' + p.from.trim() + '"' : p.from.trim()));
+    if (p.word && p.word.trim()) q.push(p.word.trim());
+    if (p.from && p.from.trim()) q.push('from:' + quote(p.from.trim()));
+    if (p.to && p.to.trim()) q.push('to:' + quote(p.to.trim()));
+    if (p.subject && p.subject.trim()) q.push('subject:' + quote(p.subject.trim()));
+    if (p.fname && p.fname.trim()) q.push('attachmentnames:' + quote(p.fname.trim()));
     if (p.type) q.push('attachmentnames:' + p.type);
-    if (p.att || p.type) q.push('hasattachments:yes');
+    if (p.att || p.type || p.fname) q.push('hasattachments:yes');
     if (p.days) q.push('received>=' + fmtDate(new Date(Date.now() - (+p.days) * 864e5)));
+    if (p.after) q.push('received>=' + isoToUs(p.after));
+    if (p.before) q.push('received<=' + isoToUs(p.before));
     return q.join(' ');
   }
+  const describe = (p) => [p.word && p.word.trim(), p.from && 'from ' + p.from.trim(), p.to && 'to ' + p.to.trim(),
+    p.subject && 'subject "' + p.subject.trim() + '"', p.fname && 'file "' + p.fname.trim() + '"', p.type && p.type.toUpperCase(),
+    p.att && !p.type && !p.fname && 'with attachments', p.days && 'last ' + p.days + ' days',
+    p.after && 'after ' + isoToUs(p.after), p.before && 'before ' + isoToUs(p.before)].filter(Boolean).join(' · ');
   function outlookSearchBox() {
     return document.querySelector('#topSearchInput') ||
       [...document.querySelectorAll('input')].find((i) => /search/i.test((i.getAttribute('aria-label') || '') + ' ' + (i.placeholder || '')) && i.offsetParent && !i.closest('[data-claude-attach],#claude-host,[data-claude-search]'));
@@ -1028,82 +1039,159 @@
   }
   setInterval(applyNewestFirst, 800);
 
+  const RKEY = 'claudeDesk.recentSearches';
+  const loadRecent = () => { try { return JSON.parse(localStorage.getItem(RKEY)) || []; } catch (_) { return []; } };
   const sHost = document.createElement('div');
   sHost.dataset.claudeSearch = '1';
   sHost.dataset.claudeAttach = '1'; // reuse the key guard so typing stays in our fields
   sHost.style.cssText = 'position:fixed;z-index:2147483646;top:0;left:0';
   const sr2 = sHost.attachShadow({ mode: 'open' });
   const st2 = document.createElement('style');
-  st2.textContent = '*{box-sizing:border-box;font:12px "Segoe UI",sans-serif}' +
-    '.btn{height:26px;border:1px solid #2b4366;border-radius:5px;background:#0d1117;color:#c9d4e3;padding:0 9px;cursor:pointer}.btn:hover{background:#14233a}' +
-    '.pop{position:fixed;width:380px;background:#0d1117;border:1px solid #2b4366;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.55);padding:10px;color:#c9d4e3}' +
-    '.row{display:flex;gap:6px;align-items:center;margin:5px 0}.row label{width:86px;color:#8fa3bd}' +
-    'input,select{flex:1;height:26px;border:1px solid #2b4366;border-radius:5px;background:#0b0f15;color:#c9d4e3;padding:0 7px;outline:none}input:focus,select:focus{border-color:#479ef5}' +
-    'input[type=checkbox]{flex:0;height:auto}.h{font-weight:600;color:#e6edf3;margin:10px 0 4px}' +
-    '.q{color:#79b8ff;word-break:break-all;margin:6px 0;min-height:16px}.acts{display:flex;gap:6px;justify-content:flex-end}' +
-    '.go{background:#1f6feb;border-color:#1f6feb;color:#fff}.go:hover{background:#388bfd}' +
-    '.list{max-height:220px;overflow:auto}.it{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:5px;cursor:pointer}.it:hover{background:#14233a}' +
-    '.it span{flex:1}.x{color:#7d8a9c;padding:0 4px}.x:hover{color:#ff7b72}.empty{color:#7d8a9c;padding:4px 6px}';
-  const sBtn = el('button', { className: 'btn', textContent: '⌕ Searches', title: 'Build, save and run searches' });
+  st2.textContent = `*{box-sizing:border-box;font:12.5px "Segoe UI",system-ui,sans-serif}
+    .btn{height:28px;border:1px solid #c9d4e2;border-radius:6px;background:#fff;color:#1b2a3d;padding:0 11px;cursor:pointer;transition:background .12s,border-color .12s}
+    .btn:hover{background:#eef3f9;border-color:#9fb3cc}
+    .pop{position:fixed;width:440px;background:#fff;border:1px solid #d5dde8;border-radius:12px;color:#1b2a3d;
+      box-shadow:0 18px 48px rgba(16,32,56,.22),0 2px 6px rgba(16,32,56,.08);overflow:hidden;
+      animation:sp .13s cubic-bezier(.2,.8,.2,1);will-change:transform,opacity}
+    @keyframes sp{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:none}}
+    .top{padding:12px 12px 8px;border-bottom:1px solid #edf1f6}
+    .main{display:flex;align-items:center;gap:8px;border:1.5px solid #c9d4e2;border-radius:9px;padding:0 10px;height:38px;background:#fbfcfe}
+    .main:focus-within{border-color:#0b5cad;background:#fff;box-shadow:0 0 0 3px rgba(11,92,173,.12)}
+    .main span{color:#6b7c93;font-size:15px}.main input{flex:1;border:0;background:transparent;height:34px;font-size:14px;outline:none;color:#1b2a3d}
+    .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+    .chip{height:26px;border:1px solid #d5dde8;border-radius:13px;background:#fff;color:#33475f;padding:0 10px;cursor:pointer;transition:all .12s}
+    .chip:hover{border-color:#9fb3cc;background:#f3f7fb}.chip.on{background:#0b5cad;border-color:#0b5cad;color:#fff}
+    .sep{width:1px;background:#e3e9f1;margin:2px 2px}
+    .more{padding:4px 12px 2px}.more summary{cursor:pointer;color:#0b5cad;padding:6px 0;list-style:none;user-select:none}
+    .more summary::before{content:'▸ ';display:inline-block;transition:transform .12s}.more[open] summary::before{transform:rotate(90deg)}
+    .grid{display:grid;grid-template-columns:70px 1fr;gap:6px 8px;align-items:center;padding:2px 0 8px}
+    .grid label{color:#6b7c93}
+    input.f{height:28px;border:1px solid #d5dde8;border-radius:6px;background:#fff;color:#1b2a3d;padding:0 8px;outline:none;width:100%}
+    input.f:focus{border-color:#0b5cad;box-shadow:0 0 0 3px rgba(11,92,173,.1)}
+    .dates{display:flex;gap:6px;align-items:center}.dates input{flex:1}.dates span{color:#6b7c93}
+    .q{margin:0 12px;padding:7px 9px;background:#f4f7fb;border-radius:7px;color:#0b5cad;font-family:Consolas,monospace;font-size:11.5px;word-break:break-all;min-height:30px}
+    .q.empty{color:#8a99ad;font-family:inherit}
+    .acts{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #edf1f6}
+    .acts .grow{flex:1;display:flex;align-items:center;gap:6px;color:#55677e}
+    .go{background:#0b5cad;border-color:#0b5cad;color:#fff;font-weight:600}.go:hover{background:#0a4f95;border-color:#0a4f95}
+    .lists{max-height:260px;overflow:auto;padding:6px 6px 8px}
+    .h{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.02em;color:#6b7c93;padding:8px 8px 4px}
+    .filter{height:24px;width:150px;border:1px solid #e3e9f1;border-radius:6px;padding:0 7px;outline:none;font-size:11.5px}
+    .it{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;cursor:pointer;transition:background .1s}
+    .it:hover,.it.sel{background:#eef3f9}.it .n{flex:1;min-width:0}.it .n b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .it .n i{display:block;font-style:normal;color:#8a99ad;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ic{color:#8a99ad;width:14px;text-align:center}.x{color:#a3b0c2;padding:2px 5px;border-radius:4px;opacity:0}.it:hover .x{opacity:1}.x:hover{color:#c4314b;background:#fde7ea}
+    .empty2{color:#8a99ad;padding:4px 8px 8px}
+    input[type=checkbox]{accent-color:#0b5cad}`;
+  const sBtn = el('button', { className: 'btn', textContent: '⌕ Searches', title: 'Search mail by person, subject, file type and date; save searches' });
   const sPop = el('div', { className: 'pop' });
   sPop.style.display = 'none';
-  const fWord = el('input', { placeholder: 'Borrower name, words, "exact phrase"' });
-  const fFrom = el('input', { placeholder: 'Contact name or email' });
-  const fType = el('select');
-  [['', 'Any'], ['pdf', 'PDF'], ['docx', 'Word'], ['xlsx', 'Excel'], ['jpg', 'JPG image'], ['png', 'PNG image'], ['zip', 'Zip']]
-    .forEach(([v, t]) => fType.append(el('option', { value: v, textContent: t })));
-  const fAtt = el('input', { type: 'checkbox' });
-  const fDays = el('select');
-  [['', 'Any time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']]
-    .forEach(([v, t]) => fDays.append(el('option', { value: v, textContent: t })));
+  const f = (ph, type) => el('input', { className: 'f', placeholder: ph || '', type: type || 'text' });
+  const fWord = el('input', { placeholder: 'Search words, borrower name, "exact phrase"…' });
+  const fFrom = f('Name or email'), fTo = f('Name or email'), fSubj = f('Words in the subject'), fName = f('e.g. paystub, W2, VOE');
+  const fAfter = f('', 'date'), fBefore = f('', 'date');
+  const sel = { type: '', days: '', att: false };
+  const chipBtn = (label, on, click) => { const c = el('button', { className: 'chip' + (on ? ' on' : ''), textContent: label }); c.onclick = click; return c; };
+  const chipRow = el('div', { className: 'chips' });
+  function drawChips() {
+    const types = [['pdf', 'PDF'], ['docx', 'Word'], ['xlsx', 'Excel'], ['jpg', 'Image']];
+    const days = [['0', 'Today'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days']];
+    chipRow.replaceChildren(
+      chipBtn('📎 Attachments', sel.att, () => { sel.att = !sel.att; changed(); }),
+      el('span', { className: 'sep' }),
+      ...types.map(([v, t]) => chipBtn(t, sel.type === v, () => { sel.type = sel.type === v ? '' : v; changed(); })),
+      el('span', { className: 'sep' }),
+      ...days.map(([v, t]) => chipBtn(t, sel.days === v, () => { sel.days = sel.days === v ? '' : v; if (sel.days) { fAfter.value = fBefore.value = ''; } changed(); }))
+    );
+  }
   const fNew = el('input', { type: 'checkbox' });
   fNew.checked = newestFirst();
   fNew.onchange = () => { localStorage.setItem('claudeDesk.newestFirst', fNew.checked ? '1' : '0'); applyNewestFirst(); };
   const qOut = el('div', { className: 'q' });
-  const parts = () => ({ word: fWord.value, from: fFrom.value, type: fType.value, att: fAtt.checked, days: fDays.value });
-  const refreshQ = () => { qOut.textContent = buildQuery(parts()) || 'Fill in any of the boxes above.'; };
-  [fWord, fFrom].forEach((i) => { i.oninput = refreshQ; });
-  [fType, fAtt, fDays].forEach((i) => { i.onchange = refreshQ; });
+  const parts = () => ({ word: fWord.value, from: fFrom.value, to: fTo.value, subject: fSubj.value, fname: fName.value,
+    type: sel.type, att: sel.att, days: sel.days, after: fAfter.value, before: fBefore.value });
+  const setParts = (p) => {
+    fWord.value = p.word || ''; fFrom.value = p.from || ''; fTo.value = p.to || ''; fSubj.value = p.subject || ''; fName.value = p.fname || '';
+    fAfter.value = p.after || ''; fBefore.value = p.before || ''; sel.type = p.type || ''; sel.days = p.days || ''; sel.att = !!p.att;
+    if (p.from || p.to || p.subject || p.fname || p.after || p.before) more.open = true;
+    changed();
+  };
+  function changed() {
+    drawChips();
+    const q = buildQuery(parts());
+    qOut.textContent = q || 'Type above or pick a filter. Enter runs the search.';
+    qOut.className = 'q' + (q ? '' : ' empty');
+  }
+  [fWord, fFrom, fTo, fSubj, fName].forEach((i) => { i.oninput = changed; });
+  [fAfter, fBefore].forEach((i) => { i.onchange = () => { if (i.value) sel.days = ''; changed(); }; });
   const bRun = el('button', { className: 'btn go', textContent: 'Search' });
-  const bSaveS = el('button', { className: 'btn', textContent: 'Save search' });
-  const list = el('div', { className: 'list' });
-  const row = (label, input) => el('div', { className: 'row' }, el('label', { textContent: label }), input);
-  const go = () => { const q = buildQuery(parts()); if (!q) return; sPop.style.display = 'none'; runSearch(q); };
-  [fWord, fFrom].forEach((i) => { i.__onKey = (e) => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') sPop.style.display = 'none'; }; });
+  const bSaveS = el('button', { className: 'btn', textContent: '☆ Save' });
+  const bClr = el('button', { className: 'btn', textContent: 'Clear' });
+  const more = el('details', { className: 'more' });
+  more.append(el('summary', { textContent: 'People, subject, file name & dates' }),
+    el('div', { className: 'grid' },
+      el('label', { textContent: 'From' }), fFrom, el('label', { textContent: 'To' }), fTo,
+      el('label', { textContent: 'Subject' }), fSubj, el('label', { textContent: 'File name' }), fName,
+      el('label', { textContent: 'Dates' }), el('div', { className: 'dates' }, fAfter, el('span', { textContent: 'to' }), fBefore)));
+  const hide = () => { sPop.style.display = 'none'; };
+  function run(p) {
+    const q = buildQuery(p); if (!q) return;
+    const r = loadRecent().filter((x) => buildQuery(x.parts) !== q); r.unshift({ name: describe(p), parts: p });
+    localStorage.setItem(RKEY, JSON.stringify(r.slice(0, 6)));
+    hide(); runSearch(q);
+  }
+  const go = () => run(parts());
+  [fWord, fFrom, fTo, fSubj, fName].forEach((i) => { i.__onKey = (e) => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') hide(); }; });
   bRun.onclick = go;
+  bClr.onclick = () => { setParts({}); more.open = false; fWord.focus(); };
   bSaveS.onclick = () => {
     const p = parts();
-    if (!buildQuery(p)) { showToast('Fill in a box first.', 3000); return; }
-    const name = [p.word, p.from && 'from ' + p.from, p.type && p.type.toUpperCase(), p.att && !p.type && 'with attachments',
-      p.days && 'last ' + p.days + ' days'].filter(Boolean).join(', ');
-    const l = loadSaved(); l.unshift({ name, parts: p }); storeSaved(l); drawList();
+    if (!buildQuery(p)) { showToast('Pick something to search for first.', 3000); return; }
+    const name = describe(p);
+    const l = loadSaved().filter((x) => buildQuery(x.parts) !== buildQuery(p)); l.unshift({ name, parts: p }); storeSaved(l); drawList();
     showToast('Saved: ' + name, 3000);
   };
+  const filt = el('input', { className: 'filter', placeholder: 'Filter saved…' });
+  filt.oninput = () => drawList();
+  filt.__onKey = (e) => { if (e.key === 'Escape') hide(); };
+  const lists = el('div', { className: 'lists' });
+  function entry(s, icon, onX) {
+    const x = el('span', { className: 'x', textContent: '✕', title: 'Remove' });
+    x.onclick = (e) => { e.stopPropagation(); onX(); };
+    const it = el('div', { className: 'it', title: 'Click to run · Shift+click to edit' },
+      el('span', { className: 'ic', textContent: icon }),
+      el('span', { className: 'n' }, el('b', { textContent: s.name }), el('i', { textContent: buildQuery(s.parts) })), x);
+    it.onclick = (e) => { if (e.shiftKey) { setParts(s.parts); fWord.focus(); } else run(s.parts); };
+    return it;
+  }
   function drawList() {
-    const l = loadSaved();
-    if (!l.length) { list.replaceChildren(el('div', { className: 'empty', textContent: 'No saved searches yet.' })); return; }
-    list.replaceChildren(...l.map((s, i) => {
-      const x = el('span', { className: 'x', textContent: '✕', title: 'Remove' });
-      x.onclick = (e) => { e.stopPropagation(); const a = loadSaved(); a.splice(i, 1); storeSaved(a); drawList(); };
-      const it = el('div', { className: 'it', title: buildQuery(s.parts) }, el('span', { textContent: s.name }), x);
-      it.onclick = () => { sPop.style.display = 'none'; runSearch(buildQuery(s.parts)); };
-      return it;
-    }));
+    const term = filt.value.trim().toLowerCase();
+    const match = (s) => !term || (s.name + ' ' + buildQuery(s.parts)).toLowerCase().includes(term);
+    const saved = loadSaved().map((s, i) => [s, i]).filter(([s]) => match(s));
+    const recent = term ? [] : loadRecent();
+    const out = [el('div', { className: 'h' }, el('span', { textContent: 'SAVED' }), filt)];
+    out.push(...(saved.length ? saved.map(([s, i]) => entry(s, '★', () => { const a = loadSaved(); a.splice(i, 1); storeSaved(a); drawList(); }))
+      : [el('div', { className: 'empty2', textContent: term ? 'No saved search matches.' : 'Nothing saved yet. Build a search and click ☆ Save.' })]));
+    if (recent.length) {
+      out.push(el('div', { className: 'h' }, el('span', { textContent: 'RECENT' })));
+      out.push(...recent.map((s, i) => entry(s, '↺', () => { const a = loadRecent(); a.splice(i, 1); localStorage.setItem(RKEY, JSON.stringify(a)); drawList(); })));
+    }
+    lists.replaceChildren(...out);
   }
   sPop.append(
-    el('div', { className: 'h', textContent: 'Saved searches' }), list,
-    el('div', { className: 'h', textContent: 'New search' }),
-    row('Name / words', fWord), row('From', fFrom), row('Doc type', fType), row('Attachments', fAtt), row('Date', fDays),
-    row('Newest first', fNew), qOut, el('div', { className: 'acts' }, bSaveS, bRun));
+    el('div', { className: 'top' }, el('div', { className: 'main' }, el('span', { textContent: '⌕' }), fWord), chipRow),
+    more, qOut,
+    el('div', { className: 'acts' }, el('label', { className: 'grow' }, fNew, el('span', { textContent: 'Newest first' })), bClr, bSaveS, bRun),
+    lists);
   sr2.append(st2, sBtn, sPop);
   sBtn.onclick = () => {
-    if (sPop.style.display !== 'none') { sPop.style.display = 'none'; return; }
-    drawList(); refreshQ();
+    if (sPop.style.display !== 'none') { hide(); return; }
+    filt.value = ''; drawList(); changed();
     const r = sBtn.getBoundingClientRect();
-    sPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 390)) + 'px'; sPop.style.top = (r.bottom + 6) + 'px';
+    sPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 450)) + 'px'; sPop.style.top = (r.bottom + 6) + 'px';
     sPop.style.display = 'block'; fWord.focus();
   };
-  document.addEventListener('mousedown', (e) => { if (!e.composedPath().includes(sHost)) sPop.style.display = 'none'; });
+  document.addEventListener('mousedown', (e) => { if (!e.composedPath().includes(sHost)) hide(); });
   function placeSearchBtn() {
     if (!document.body) return;
     if (!sHost.isConnected) document.body.appendChild(sHost);
