@@ -1,3 +1,25 @@
+// Every tab: snappy, GPU-composited motion. New pages fade in; Outlook dialogs, panels and the
+// attachment/PDF previewer open and close in ~120ms instead of Fluent's slower defaults.
+(function () {
+  if (window.top !== window || window.__claudeMotion) return;
+  window.__claudeMotion = true;
+  const css = `
+    html{animation:cdPage .14s ease-out both}
+    @keyframes cdPage{from{opacity:0}to{opacity:1}}
+    [role="dialog"],[role="alertdialog"],.ms-Modal,.ms-Panel,.ms-Callout,.ms-Layer,.fui-DialogSurface,.fui-Popover,
+    [class*="FilePreview"],[class*="filePreview"],[class*="AttachmentPreview"],[data-app-section*="Preview"]{
+      animation-duration:.12s!important;transition-duration:.12s!important;animation-delay:0s!important;transition-delay:0s!important;
+      will-change:transform,opacity;backface-visibility:hidden}
+    [role="dialog"] *,.ms-Modal *,.ms-Panel *,.fui-DialogSurface *{animation-delay:0s!important}
+    @media (prefers-reduced-motion: reduce){html{animation:none}}`;
+  const add = () => {
+    if (document.getElementById('claude-motion')) return;
+    const st = document.createElement('style'); st.id = 'claude-motion'; st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  };
+  if (document.documentElement) add(); else document.addEventListener('readystatechange', add, { once: true });
+})();
+
 // Work OneDrive page (https://<org>-my.sharepoint.com/personal/<user>/...): lists folders for the
 // attachment picker and uploads files the app queues, using this page's own sign-in.
 (function () {
@@ -574,7 +596,7 @@
       background:rgba(71,158,245,.12);color:#479ef5;font-size:13px;line-height:20px;cursor:pointer;opacity:.6;backdrop-filter:blur(6px)}
     .chip:hover{opacity:1;background:rgba(71,158,245,.25)}
     .chip[hidden],.qm[hidden],.toast[hidden]{display:none}
-    .qm{position:fixed;z-index:2147483647;width:250px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;
+    .qm{position:fixed;z-index:2147483647;width:250px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;max-height:75vh;overflow:auto;
       padding:6px;box-shadow:0 8px 24px rgba(15,60,110,.22);font-size:13px;backdrop-filter:blur(14px) saturate(1.3)}
     @media (prefers-color-scheme: dark){.qm{background:rgba(16,38,64,.72);color:#e3efff;border-color:rgba(71,158,245,.4)}}
     .qi{display:block;width:100%;text-align:left;border:0;background:none;color:inherit;padding:6px 8px;border-radius:5px;cursor:pointer;font-size:13px}
@@ -582,6 +604,8 @@
     .qrow{display:flex;align-items:center;gap:4px;padding:2px 8px}
     .qrow span{flex:1;opacity:.85}
     .qs{border:1px solid rgba(71,158,245,.45);background:none;color:inherit;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:12px}
+    .qin{animation:cdq .11s cubic-bezier(.2,.8,.2,1)}
+    @keyframes cdq{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
     .qsep{height:1px;background:rgba(71,158,245,.3);margin:4px 0}
     .qhead{font-size:11px;opacity:.65;padding:4px 8px 2px}
     .toast{position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);background:#323130;color:#fff;
@@ -626,35 +650,47 @@
     const l = el('button', { className: 'qs', textContent: lessLabel || 'Less' }); l.onclick = () => quick(less);
     return el('div', { className: 'qrow' }, el('span', { textContent: label }), m, l);
   };
-  const toneList = el('div', { hidden: true });
-  function buildMenu() {
+  // One menu for everything: selection edits (when text is selected) and the Claude email actions.
+  function buildMenu(hasSel) {
     const tones = (state && state.tones) || [];
-    toneList.replaceChildren(...tones.map(([id, label]) => item('   ' + label, () => quick('rewrite', id))));
-    const toneToggle = item('Change tone ▸', () => { toneList.hidden = !toneList.hidden; });
-    qm.replaceChildren(
-      item('Rewrite in tone', () => quick('rewrite')),
-      item('Fix grammar', () => quick('grammar')),
-      item('Make checklist', () => quick('checklist')),
-      el('div', { className: 'qsep' }),
-      pair('Direct', 'more_direct', 'less_direct'),
-      pair('Vague', 'more_vague', 'less_vague'),
-      pair('Relaxed', 'more_relaxed', 'less_relaxed'),
-      pair('Length', 'more_short', 'more_long', 'Shorter', 'Longer'),
-      el('div', { className: 'qsep' }),
-      toneToggle, toneList
+    const parts = [];
+    if (hasSel) {
+      parts.push(
+        el('div', { className: 'qhead', textContent: 'Rewrite selection' }),
+        ...tones.map(([id, label]) => item(label, () => quick('rewrite', id))),
+        el('div', { className: 'qsep' }),
+        item('Fix grammar', () => quick('grammar')),
+        item('Make checklist', () => quick('checklist')),
+        el('div', { className: 'qsep' }),
+        pair('Direct', 'more_direct', 'less_direct'),
+        pair('Vague', 'more_vague', 'less_vague'),
+        pair('Relaxed', 'more_relaxed', 'less_relaxed'),
+        pair('Length', 'more_short', 'more_long', 'Shorter', 'Longer'),
+        el('div', { className: 'qsep' })
+      );
+    }
+    parts.push(
+      el('div', { className: 'qhead', textContent: 'This email' }),
+      item('Summarize', () => { hideQuick(); askChat('Summarize the open email or thread: the key points, what is being asked of me, deadlines, and any amounts or dates. Keep it short.'); }),
+      item('List action items', () => { hideQuick(); askChat('Read the open email or thread and list my action items with owners and deadlines.'); }),
+      item('Draft a reply', () => { hideQuick(); askChat('Read the open email and draft a reply from me in the C tone.'); }),
+      item('Open chat', () => { hideQuick(); panel.hidden = false; showChat(true); })
     );
-    toneList.hidden = true;
+    qm.replaceChildren(...parts);
+  }
+  function placeMenu(r) {
+    qm.hidden = false;
+    qm.classList.remove('qin'); void qm.offsetWidth; qm.classList.add('qin');
+    const h = qm.offsetHeight, w = qm.offsetWidth;
+    qm.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    qm.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + 'px';
   }
   // Keep the text selection when clicking anything in the quick menu.
   [chip, qm].forEach((n) => n.addEventListener('mousedown', (e) => e.preventDefault()));
   chip.onclick = async () => {
     if (!state) { try { await refresh(); } catch (e) { showToast(String(e), 4000); return; } }
-    buildMenu();
-    const r = chip.getBoundingClientRect();
-    qm.hidden = false;
-    const h = qm.offsetHeight, w = qm.offsetWidth;
-    qm.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
-    qm.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + 'px';
+    buildMenu(true);
+    placeMenu(chip.getBoundingClientRect());
   };
 
   function checkSelection() {
@@ -686,19 +722,13 @@
     chatIn.value = prompt;
     sendChat();
   }
-  function openClaudeMenu(anchor) {
+  async function openClaudeMenu(anchor) {
     hideQuick();
-    qm.replaceChildren(
-      el('div', { className: 'qhead', textContent: 'Claude' }),
-      item('Summarize this email', () => { hideQuick(); askChat('Summarize the open email or thread: the key points, what is being asked of me, deadlines, and any amounts or dates. Keep it short.'); }),
-      item('List action items', () => { hideQuick(); askChat('Read the open email or thread and list my action items with owners and deadlines.'); }),
-      item('Draft a reply', () => { hideQuick(); askChat('Read the open email and draft a reply from me in the C tone.'); }),
-      item('Open chat', () => { hideQuick(); panel.hidden = false; showChat(true); })
-    );
-    const r = anchor.getBoundingClientRect();
-    qm.hidden = false;
-    qm.style.left = Math.max(8, Math.min(r.left, innerWidth - qm.offsetWidth - 8)) + 'px';
-    qm.style.top = (r.bottom + 4) + 'px';
+    if (!state) { try { await refresh(); } catch (_) {} }
+    const sel = document.getSelection();
+    const hasSel = !!(qRange && qEditor && document.contains(qEditor) && sel && !sel.isCollapsed);
+    buildMenu(hasSel);
+    placeMenu(anchor.getBoundingClientRect());
   }
   function swapCopilot() {
     const isCopilot = (b) => /copilot/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '').trim().slice(0, 40));

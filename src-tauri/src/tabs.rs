@@ -216,8 +216,14 @@ pub fn close(app: &AppHandle, label: &str, remember: bool) {
         }
         st.active.clone()
     };
-    if let Some(wv) = app.get_webview(label) { let _ = wv.close(); }
+    // Show the next tab first, then tear the old webview down off-screen so closing feels instant.
+    let old = app.get_webview(label);
+    if let Some(wv) = &old { let _ = wv.set_position(LogicalPosition::new(-20000.0, BAR_HEIGHT)); }
     select(app, &next_active);
+    if let Some(wv) = old {
+        let a = app.clone();
+        let _ = a.run_on_main_thread(move || { let _ = wv.close(); });
+    }
 }
 
 /// Brings back the most recently idle-closed tab in its old place. Returns false if none.
