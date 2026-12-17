@@ -21,7 +21,12 @@
     "allow-onedrive-folders",
     "allow-attach-arm",
     "core:event:default",
-    "allow-debug-log"
+    "allow-debug-log",
+    "allow-archive-search",
+    "allow-archive-get",
+    "allow-archive-reload",
+    "allow-claude-search",
+    "allow-theme-get"
   ],
   "windows": [
     "main"

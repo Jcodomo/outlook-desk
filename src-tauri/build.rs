@@ -23,6 +23,13 @@ fn main() {
             "debug_log",
             "instance_mode_get",
             "instance_mode_set",
+            "archive_search",
+            "archive_get",
+            "archive_reload",
+            "claude_search",
+            "theme_get",
+            "theme_set",
+            "claude_toggle",
         ]),
     ))
     .expect("failed to run tauri-build");

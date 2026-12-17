@@ -17,12 +17,17 @@
   button.b { border: 0; background: none; color: var(--dim); height: 28px; min-width: 28px; padding: 0 8px; border-radius: 6px; font: inherit; cursor: pointer; }
   button.b:hover, button.b[aria-expanded="true"] { background: #14233a; color: var(--txt); }
   #menu { position: fixed; display: none; }
+  button.ic { min-width: 30px; padding: 0 6px; font-size: 14px; opacity: .8; }
+  button.ic:hover { opacity: 1; }
+  #claude { color: #6fa8e8; }
 </style>
 </head>
 <body>
 <div id="bar">
   <div id="tabs" role="tablist"></div>
   <button class="b" id="plus" title="New tab (Outlook, OneDrive)" aria-haspopup="menu" aria-expanded="false">+</button>
+  <button class="b ic" id="claude" title="Claude (Ctrl+Shift+Space)">&#10022;</button>
+  <button class="b ic" id="theme" title="Theme: click to switch Light / Dark / OLED (right-click to pick)"></button>
   <button class="b" id="more" title="App options" aria-haspopup="menu" aria-expanded="false">Instances &#9662;</button>
 </div>
 <script>
@@ -95,6 +100,17 @@
       { text: 'Takes effect next time Outlook starts', action: () => {} },
     ]);
   };
+
+  // Theme switch: Light -> Dark -> OLED. Every Outlook tab follows it.
+  const THEMES = [['light', '☀', 'Light'], ['dark', '☾', 'Dark'], ['oled', '●', 'OLED (pure black)']];
+  const themeBtn = document.getElementById('theme');
+  let theme = 'dark';
+  const showTheme = (m) => { theme = m; const t = THEMES.find((x) => x[0] === m) || THEMES[1]; themeBtn.textContent = t[1]; themeBtn.title = 'Theme: ' + t[2] + ' (click to switch, right-click to pick)'; };
+  invoke('theme_get').then(showTheme).catch(() => showTheme('dark'));
+  themeBtn.onclick = () => { const i = THEMES.findIndex((x) => x[0] === theme); const next = THEMES[(i + 1) % THEMES.length][0]; showTheme(next); invoke('theme_set', { mode: next }); };
+  themeBtn.oncontextmenu = (e) => { e.preventDefault(); popup(e.currentTarget, THEMES.map(([m, , label]) => ({ text: label, checked: m === theme, action: () => { showTheme(m); invoke('theme_set', { mode: m }); } }))); };
+  T.event.listen('theme', (e) => showTheme(e.payload));
+  document.getElementById('claude').onclick = () => invoke('claude_toggle');
 
   function paint(v) {
     render(v);

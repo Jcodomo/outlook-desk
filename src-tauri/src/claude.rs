@@ -68,8 +68,8 @@ pub fn build_system(action: &str, tone: &str, guide: &str) -> String {
         _ => format!("TASK: Write a reply to the most recent message in the email thread the user provides, written as the mailbox owner. Answer what was asked; if the user adds instructions, follow them.\n\nTONE: {}", tone_rules(tone)),
     };
     let mut s = format!("{BASE}\n\n{task}");
-    if action != "grammar" && matches!(tone, "A" | "B" | "C") && !guide.is_empty() {
-        s.push_str("\n\nFull tone guide for reference:\n<tone_guide>\n");
+    if action != "grammar" && !guide.is_empty() {
+        s.push_str("\n\nFull tone guide and real writing samples for reference. Match the team's wording and rhythm from the samples while following the TONE rules above; never copy names, numbers or facts from the samples:\n<tone_guide>\n");
         s.push_str(guide);
         s.push_str("\n</tone_guide>");
     }

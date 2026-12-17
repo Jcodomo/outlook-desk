@@ -184,9 +184,42 @@
     if (ed && !ed.closest('#claude-host')) { lastEditor = ed; savedRange = r.collapsed ? null : r.cloneRange(); }
   });
 
-  // Where the user's own text ends: signature or quoted earlier mail.
+  // Where the user's own text ends: signature or quoted earlier mail. The signature is never sent to Claude.
+  const SIG_LINE = /^\s*(--\s*$|[‑–—_-]{1,3}[\s​]*$|_{3,}|James Codomo\b|Yhma Karimy\b|(mortgage\s+)?loan\s+officer\b|loan\s+processor\b|NMLS\b|Sent from (my|Outlook)|Get Outlook for|From:\s|-----\s*Original Message)/im;
+  function sigNode(ed) {
+    // A block whose first line looks like a signature or quoted header, when Outlook gives it no id.
+    for (const n of ed.querySelectorAll('div, p, table')) {
+      if (n.closest('#claude-host')) continue;
+      const first = ((n.innerText || '').split('\n').find((l) => l.trim()) || '');
+      if (first && SIG_LINE.test(first) && !n.querySelector('div, p, table')) return n;
+    }
+    return null;
+  }
   function bodyBoundary(ed) {
-    return ed.querySelector('#Signature, [id$="_Signature"], [id="signature"], #appendonsend, #divRplyFwdMsg, hr');
+    return ed.querySelector('#Signature, [id$="_Signature"], [id*="ignature"], [data-signature], [id="signature"], #appendonsend, #divRplyFwdMsg, #divtagdefaultwrapper hr, hr') || sigNode(ed);
+  }
+  // Cut a text at the first signature-looking line.
+  function stripSig(t) {
+    const lines = String(t || '').split('\n');
+    const i = lines.findIndex((l, k) => k > 0 && SIG_LINE.test(l));
+    return (i > 0 ? lines.slice(0, i) : lines).join('\n').trim();
+  }
+  // Keep a selection from reaching into the signature.
+  function clipRange(r, ed) {
+    const stop = ed && bodyBoundary(ed);
+    if (!stop || !r.intersectsNode(stop)) return r;
+    const c = r.cloneRange();
+    try { c.setEndBefore(stop); } catch (_) { return r; }
+    return c;
+  }
+  // Select the message text above the signature.
+  function selectBody(ed) {
+    ed = ed || currentEditor();
+    if (!ed) return false;
+    const r = bodyRange(ed);
+    const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    savedRange = r.cloneRange(); lastEditor = ed;
+    return true;
   }
   function bodyRange(ed) {
     const r = document.createRange();
@@ -233,36 +266,42 @@
   const style = el('style');
   style.textContent = `
     :host{all:initial}
-    *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
-    .fab{position:fixed;right:14px;bottom:14px;z-index:2147483646;width:28px;height:28px;border:0;border-radius:50%;padding:0;
-      background:rgba(71,158,245,.10);color:#479ef5;font-size:18px;line-height:28px;cursor:pointer;opacity:.65;transition:opacity .15s,background .15s}
-    .fab:hover{opacity:.9;background:rgba(71,158,245,.12)}
-    .panel{position:fixed;right:18px;bottom:62px;z-index:2147483647;width:400px;max-height:78vh;overflow:auto;
-      background:#fff;color:#1f1f1f;border:1px solid #d6d6d6;border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);font-size:13px}
+    *{box-sizing:border-box;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+    .panel{--bg:#fff;--fg:#1b2430;--mut:#6b7686;--line:#e2e6ec;--field:#f7f8fa;--btn:#f1f3f6;--btnh:#e6eaf0;--acc:#1f6fd1;--accfg:#fff;--chip:#eef4fc;
+      position:fixed;right:18px;bottom:18px;z-index:2147483647;width:420px;max-height:82vh;overflow:auto;
+      background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:14px 14px 12px;
+      box-shadow:0 18px 50px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.12);font-size:13px;line-height:1.45;animation:pin .14s cubic-bezier(.2,.8,.2,1)}
+    .panel.dk{--bg:#17181b;--fg:#e6e9ee;--mut:#9aa3b1;--line:#2a2d33;--field:#1e2024;--btn:#23262b;--btnh:#2c3036;--acc:#3b82e6;--chip:#1c2633}
+    .panel.oled{--bg:#000;--fg:#e8ebf0;--mut:#8c95a3;--line:#1f2125;--field:#0b0b0c;--btn:#111214;--btnh:#1a1c1f;--acc:#3b82e6;--chip:#0d1726}
+    @keyframes pin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
     .panel[hidden]{display:none}
-    @media (prefers-color-scheme: dark){.panel{background:#252423;color:#f3f2f1;border-color:#484644}
-      textarea,input,select{background:#1b1a19!important;color:#f3f2f1!important;border-color:#605e5c!important}
-      button.p{background:#0f6cbd;border-color:#0f6cbd;color:#fff}.link{color:#479ef5}}
-    .row{display:flex;gap:6px;align-items:center;margin:6px 0}
+    .row{display:flex;gap:6px;align-items:center;margin:7px 0}
     .row > *{flex:1}
-    h3{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;align-items:center}
-    label{font-size:12px;opacity:.8}
-    select,input,textarea{width:100%;font-size:13px;padding:6px;border:1px solid #c8c6c4;border-radius:6px}
-    textarea{min-height:150px;resize:vertical}
-    button.b{border:1px solid rgba(128,128,128,.55);background:rgba(128,128,128,.14);color:inherit;border-radius:6px;padding:6px 8px;cursor:pointer;font-size:13px}
-    button.p{background:#0f6cbd;border-color:#0f6cbd;color:#fff}
-    button.b:disabled{opacity:.5;cursor:default}
-    .link{background:none;border:0;color:#0f6cbd;cursor:pointer;font-size:12px;padding:0}
-    .status{font-size:12px;min-height:16px;margin:4px 0}
-    .err{color:#c50f1f}
-    .hint{font-size:11px;opacity:.7}
-    .log{height:46vh;overflow:auto;border:1px solid rgba(128,128,128,.35);border-radius:6px;padding:6px;margin:6px 0}
-    .msg{white-space:pre-wrap;margin:6px 0;padding:6px 8px;border-radius:6px;font-size:13px;line-height:1.4}
-    .msg.u{background:rgba(71,158,245,.16);margin-left:30px}
-    .msg.a{background:rgba(128,128,128,.12)}
-    .msg.t{font-size:11px;opacity:.65;padding:0 8px;background:none}
-    .acts{display:flex;gap:6px;margin-top:4px}
-    .acts button{font-size:11px;padding:2px 8px}
+    h3{margin:0 0 10px;font-size:15px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+    label{font-size:11.5px;color:var(--mut);display:block;margin:2px 0 3px}
+    select,input,textarea{width:100%;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--fg);outline:none}
+    select:focus,input:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
+    textarea{min-height:150px;resize:vertical;line-height:1.5}
+    button.b{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:8px;height:32px;padding:0 10px;cursor:pointer;font-size:12.5px;font-weight:500;transition:background .12s,border-color .12s}
+    button.b:hover{background:var(--btnh)}
+    button.p{background:var(--acc);border-color:var(--acc);color:var(--accfg)}
+    button.p:hover{filter:brightness(1.08);background:var(--acc)}
+    button.b:disabled{opacity:.45;cursor:default}
+    .link{background:none;border:0;color:var(--acc);cursor:pointer;font-size:12.5px;padding:2px 4px;border-radius:5px}
+    .link:hover{background:var(--chip)}
+    .status{font-size:12px;min-height:16px;margin:5px 0;color:var(--mut)}
+    .err{color:#e5484d}
+    .hint{font-size:11px;color:var(--mut);margin-top:6px}
+    .log{height:48vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px;margin:6px 0;background:var(--field)}
+    .msg{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.45}
+    .msg.u{background:var(--chip);margin-left:36px}
+    .msg.a{background:var(--bg);border:1px solid var(--line)}
+    .msg.t{font-size:11px;color:var(--mut);padding:0 8px;background:none}
+    .acts{display:flex;gap:6px;margin-top:6px}
+    .acts button{font-size:11px;height:26px;padding:0 8px}
+    .hr{display:flex;align-items:center;gap:2px}
+    .xbtn{border:0;background:none;color:var(--mut);cursor:pointer;font-size:14px;width:28px;height:28px;border-radius:8px;margin-left:4px}
+    .xbtn:hover{color:var(--fg);background:var(--btnh)}
   `;
 
   const fab = el('button', { className: 'fab', textContent: '✦', title: 'Claude (Ctrl+Shift+Space)' });
@@ -285,10 +324,13 @@
   const bAgain = el('button', { className: 'b', textContent: 'Try again', disabled: true });
   const gear = el('button', { className: 'link', textContent: 'Settings' });
   const chatLink = el('button', { className: 'link', textContent: 'Chat', style: 'margin-right:12px' });
+  const xBtn = () => { const b = el('button', { className: 'xbtn', textContent: '✕', title: 'Close (Esc)' }); b.onclick = () => { panel.hidden = true; }; return b; };
+  const bSelMsg = el('button', { className: 'b', textContent: 'Select all', title: 'Select your message text (never the signature)' });
   const mainView = el('div', {},
-    el('h3', {}, el('span', { textContent: 'Claude' }), el('span', {}, chatLink, gear)),
+    el('h3', {}, el('span', { textContent: 'Claude' }), el('span', { className: 'hr' }, chatLink, gear, xBtn())),
     el('label', { textContent: 'Tone' }), toneSel,
     el('div', { className: 'row' }, bRewrite, bGrammar, bCheck, bDraft),
+    el('div', { className: 'row' }, bSelMsg),
     instr, status, out,
     el('div', { className: 'row' }, bDirect, bVague, bRelaxed),
     el('div', { className: 'row' }, bInsert, bCopy, bAgain),
@@ -307,7 +349,7 @@
   const bGuide = el('button', { className: 'link', textContent: 'Edit tone guide (TONE.md)' });
   const setStatus = el('div', { className: 'status' });
   const settingsView = el('div', { hidden: true },
-    el('h3', {}, el('span', { textContent: 'Claude settings' })),
+    el('h3', {}, el('span', { textContent: 'Claude settings' }), xBtn()),
     el('label', { textContent: 'Connection' }), backendSel, ccState,
     el('label', { textContent: 'Anthropic API key (only for the API key connection; stored in Windows Credential Manager)' }), keyIn, keyState,
     el('label', { textContent: 'Model' }), modelSel,
@@ -321,15 +363,73 @@
   const chatIn = el('textarea', { placeholder: 'Ask about your email, e.g. "what do I still owe people today?", "summarize this thread", "find the Lapka lock emails"', style: 'min-height:60px' });
   const bSend = el('button', { className: 'b p', textContent: 'Send' });
   const bClear = el('button', { className: 'b', textContent: 'New chat' });
-  const writeLink = el('button', { className: 'link', textContent: 'Write' });
+  const writeLink = el('button', { className: 'link', textContent: 'Write', style: 'margin-right:12px' });
+  const bSelChat = el('button', { className: 'b', textContent: 'Select all' });
+  const bCopyChat = el('button', { className: 'b', textContent: 'Copy all' });
   const chatView = el('div', { hidden: true },
-    el('h3', {}, el('span', { textContent: 'Claude chat' }), writeLink),
+    el('h3', {}, el('span', { textContent: 'Claude chat' }), el('span', { className: 'hr' }, writeLink, xBtn())),
     log, chatIn,
-    el('div', { className: 'row' }, bSend, bClear),
+    el('div', { className: 'row' }, bSend, bSelChat, bCopyChat, bClear),
     el('div', { className: 'hint', textContent: 'Claude can read the open email, list, search and open messages. It never sends, deletes or moves anything. Enter sends, Shift+Enter adds a line.' })
   );
   panel.append(mainView, settingsView, chatView);
-  root.append(style, fab, panel);
+  // Theme (Light / Dark / OLED) is picked in the tab bar. Outlook's own theme is detected and flipped as needed.
+  const themeCss = document.createElement('style');
+  let themeMode = 'dark';
+  // Outlook's own theme: look at the painted background behind a few points of the page (filters don't change computed colors).
+  function bgLum(n) {
+    for (; n && n !== document.documentElement; n = n.parentElement) {
+      if (n.closest && n.closest('[data-claude-search],#claude-host')) return null;
+      const c = (getComputedStyle(n).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+      if (c.length >= 3 && (c.length < 4 || c[3] > 0.5)) return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    }
+    return null;
+  }
+  function nativeDark() {
+    const pts = [[0.5, 0.5], [0.3, 0.6], [0.75, 0.4], [0.15, 0.8], [0.5, 0.9]];
+    let dark = 0, light = 0;
+    for (const [x, y] of pts) {
+      const l = bgLum(document.elementFromPoint(innerWidth * x, innerHeight * y));
+      if (l == null) continue;
+      if (l < 110) dark++; else light++;
+    }
+    return dark >= light;
+  }  const effDark = () => themeMode !== 'light';
+  let lastThemeKey = '';
+  function applyTheme() {
+    if (!document.head || !document.body) return;
+    if (!themeCss.isConnected) document.head.appendChild(themeCss);
+    const nd = nativeDark();
+    const key = themeMode + nd;
+    if (key === lastThemeKey) return;
+    lastThemeKey = key;
+    const inv = 'invert(.92) hue-rotate(180deg)';
+    let f = '', bg = '';
+    if (themeMode === 'light') { f = nd ? inv : ''; bg = '#fff'; }
+    else if (themeMode === 'dark') { f = nd ? '' : inv; bg = '#1b1b1d'; }
+    else { f = nd ? 'brightness(.8) contrast(1.3)' : 'invert(1) hue-rotate(180deg) contrast(1.1)'; bg = '#000'; }
+    const flipped = /invert/.test(f);
+    // Inverting: flip the whole page, then flip pictures and our own panels back. Darkening only: filter Outlook's layers, never ours.
+    const ours = '#claude-host,[data-claude-search]';
+    themeCss.textContent = !f ? '' : flipped
+      ? ('html{filter:' + f + ';background:' + (themeMode === 'light' ? '#000' : '#fff') + '!important}' +
+         ours.split(',').map((x) => 'html ' + x).join(',') + ',html img,html video,html canvas,html [style*="background-image"]{filter:invert(1) hue-rotate(180deg)}' +
+         ':is(#claude-host,[data-claude-search]) :is(img,video,canvas){filter:none}')
+      : ('html,body{background:' + bg + '!important}body>*:not(#claude-host):not([data-claude-search]){filter:' + f + '}');    document.documentElement.dataset.claudeTheme = themeMode;
+    paintOurs();
+  }
+  function paintOurs() {
+    const dk = effDark(), ol = themeMode === 'oled';
+    panel.classList.toggle('dk', dk); panel.classList.toggle('oled', ol);
+    qm.classList.toggle('dk', dk); qm.classList.toggle('oled', ol);
+    [sBtn, sPop, qBtn, qPop].forEach((n) => { n.classList.toggle('dark', dk); n.classList.toggle('oled', ol); });
+  }
+  const setTheme = (m) => { themeMode = m || 'dark'; lastThemeKey = ''; applyTheme(); };
+  invoke('theme_get').then(setTheme).catch(() => setTheme('dark'));
+  try { window.__TAURI__.event.listen('theme', (e) => setTheme(e.payload)); } catch (_) {}
+  try { window.__TAURI__.event.listen('claude-toggle', () => toggle()); } catch (_) {}
+  setInterval(applyTheme, 2000);
+  root.append(style, panel);
 
   const fill = (sel, items, value) => {
     sel.replaceChildren(...items.map(([v, label]) => el('option', { value: v, textContent: label })));
@@ -367,9 +467,9 @@
       if (ed) { range = document.createRange(); range.setStart(ed, 0); range.collapse(true); }
     } else {
       if (!ed) { say(status, 'Open a reply or new message first, then try again.', true); return; }
-      if (savedRange && ed.contains(savedRange.commonAncestorContainer)) range = savedRange.cloneRange();
+      if (savedRange && ed.contains(savedRange.commonAncestorContainer)) range = clipRange(savedRange.cloneRange(), ed);
       else range = bodyRange(ed);
-      text = rangeText(range);
+      text = stripSig(rangeText(range));
       if (!text) {
         // The boundary may sit before the user's text: fall back to the whole editor minus the signature.
         const stop = bodyBoundary(ed);
@@ -377,20 +477,25 @@
         const sig = stop ? (stop.innerText || '').trim() : '';
         const cut = sig && all.endsWith(sig) ? all.slice(0, all.length - sig.length).trim() : (sig && all.indexOf(sig) > 0 ? all.slice(0, all.indexOf(sig)).trim() : '');
         try { invoke('debug_log', { msg: 'empty body: ed ' + ed.tagName + '#' + ed.id + ' len ' + all.length + ' stop ' + (stop ? stop.tagName + '#' + stop.id : 'none') + ' editors ' + editors().length }); } catch (e) {}
-        if (cut) { text = cut; range = document.createRange(); range.selectNodeContents(ed); if (stop) range.setEndBefore(stop); }
+        if (cut) { text = stripSig(cut); range = document.createRange(); range.selectNodeContents(ed); if (stop) range.setEndBefore(stop); }
       }
       if (!text) { say(status, 'The message is empty. Type something first.', true); return; }
     }
     last = { action, range, ed: (adjust && last && out.value.trim()) ? last.ed : ed };
     [bDraft, bRewrite, bGrammar, bCheck, bDirect, bVague, bRelaxed, bInsert, bCopy, bAgain].forEach((b) => (b.disabled = true));
     say(status, action === 'grammar' ? 'Fixing grammar…' : action === 'rewrite' ? 'Rewriting…' : action === 'checklist' ? 'Making a checklist…' : adjust ? 'Adjusting…' : 'Drafting…');
+    // Show the reply as Claude writes it (Claude plan connection streams; the API key path fills in at the end).
+    let unlisten = null, live = '';
+    try { unlisten = await window.__TAURI__.event.listen('claude-delta', (e) => { live += e.payload; out.value = live; out.scrollTop = out.scrollHeight; }); } catch (_) {}
     try {
+      out.value = '';
       out.value = await invoke('claude_run', { action, tone: toneSel.value, text, instruction: instr.value });
       say(status, ed ? 'Done. Review it, then Insert.' : 'Done. Click Reply in Outlook, then Insert, or Copy it.');
       bInsert.disabled = false; bCopy.disabled = false;
     } catch (e) {
       say(status, String(e), true);
     } finally {
+      if (unlisten) unlisten();
       [bDraft, bRewrite, bGrammar, bCheck, bDirect, bVague, bRelaxed].forEach((b) => (b.disabled = false));
       bAgain.disabled = false;
     }
@@ -513,6 +618,10 @@
   bSend.onclick = sendChat;
   chatIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } });
   bClear.onclick = () => { transcript = []; log.replaceChildren(); };
+  bSelChat.onclick = () => { const r = document.createRange(); r.selectNodeContents(log); const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); };
+  bCopyChat.onclick = async () => { await navigator.clipboard.writeText([...log.querySelectorAll('.msg.u,.msg.a')].map((m) => (m.classList.contains('u') ? 'Me: ' : 'Claude: ') + (m.firstChild && m.firstChild.nodeType === 3 ? m.firstChild.textContent : m.innerText)).join('\n\n')); bCopyChat.textContent = 'Copied'; setTimeout(() => (bCopyChat.textContent = 'Copy all'), 1500); };
+  bSelMsg.onmousedown = (e) => e.preventDefault();
+  bSelMsg.onclick = () => say(status, selectBody() ? 'Selected your message text (signature left out). Now pick an action.' : 'Open a reply or new message first.', !currentEditor());
   const showChat = (on) => { chatView.hidden = !on; mainView.hidden = on; settingsView.hidden = true; if (on) chatIn.focus(); };
   chatLink.onclick = () => showChat(true);
   writeLink.onclick = () => showChat(false);
@@ -585,6 +694,7 @@
   fab.onclick = toggle;
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.shiftKey && e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.key === 'Escape' && !panel.hidden && e.composedPath().includes(host)) panel.hidden = true;
   }, true);
 
   // ---------- Quick menu on selected text (Outlook's own right-click menu is untouched) ----------
@@ -595,9 +705,9 @@
       animation:cdq .11s cubic-bezier(.2,.8,.2,1)}
     .chip:hover{background:#eef4fb;border-color:#0b5cad}
     .chip[hidden],.qm[hidden],.toast[hidden]{display:none}
-    .qm{position:fixed;z-index:2147483647;width:250px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;max-height:75vh;overflow:auto;
+    .qm{font-family:'Segoe UI Variable Text','Segoe UI',sans-serif;position:fixed;z-index:2147483647;width:290px;background:rgba(232,242,253,.78);color:#0b2a4a;border:1px solid rgba(71,158,245,.35);border-radius:8px;max-height:75vh;overflow:auto;
       padding:6px;box-shadow:0 8px 24px rgba(15,60,110,.22);font-size:13px;backdrop-filter:blur(14px) saturate(1.3)}
-    @media (prefers-color-scheme: dark){.qm{background:rgba(16,38,64,.72);color:#e3efff;border-color:rgba(71,158,245,.4)}}
+    .qm.dk{background:rgba(23,26,32,.92);color:#e3e9f2;border-color:#2c3340}.qm.oled{background:rgba(0,0,0,.94);border-color:#24272c}
     .qi{display:block;width:100%;text-align:left;border:0;background:none;color:inherit;padding:6px 8px;border-radius:5px;cursor:pointer;font-size:13px}
     .qi:hover,.qs:hover{background:rgba(71,158,245,.2)}
     .qrow{display:flex;align-items:center;gap:4px;padding:2px 8px}
@@ -606,6 +716,19 @@
     .qin{animation:cdq .11s cubic-bezier(.2,.8,.2,1)}
     @keyframes cdq{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
     .qsep{height:1px;background:rgba(71,158,245,.3);margin:4px 0}
+    .qtop{display:flex;align-items:center;gap:6px;padding:2px 4px 6px 6px;border-bottom:1px solid rgba(71,158,245,.25);margin-bottom:4px}
+    .qtop b{font-size:12.5px;color:#0b5cad}.qsp{flex:1}
+    .qx{border:0;background:none;color:inherit;opacity:.55;cursor:pointer;width:22px;height:22px;border-radius:5px;font-size:12px}.qx:hover{opacity:1;background:rgba(71,158,245,.2)}
+    .qsa{border:1px solid rgba(71,158,245,.45);background:none;color:inherit;border-radius:11px;height:22px;padding:0 9px;cursor:pointer;font-size:11.5px}.qsa:hover{background:rgba(71,158,245,.18)}
+    .tgrid{display:flex;flex-wrap:wrap;gap:5px;padding:2px 6px 6px}
+    .tc{border:1px solid rgba(71,158,245,.4);background:rgba(255,255,255,.55);color:inherit;border-radius:12px;height:24px;padding:0 10px;cursor:pointer;font-size:12px;transition:background .1s}
+    .tc:hover{background:rgba(71,158,245,.22)}.tc.def{border-color:#0b5cad;font-weight:600}.tc.act{border-style:dashed}
+    .sgrow{display:flex;align-items:center;padding:2px 8px}.sgrow>span:first-child{flex:1;opacity:.85}
+    .sgs{display:inline-flex;border:1px solid rgba(71,158,245,.45);border-radius:6px;overflow:hidden}
+    .sg{border:0;background:none;color:inherit;min-width:30px;height:22px;padding:0 8px;cursor:pointer;font-size:12px}.sg+.sg{border-left:1px solid rgba(71,158,245,.45)}.sg:hover{background:rgba(71,158,245,.2)}
+    .qi{display:flex!important;align-items:center;gap:8px}.qic{width:16px;text-align:center;opacity:.7}
+    .qnote{font-size:11.5px;opacity:.7;padding:4px 8px 6px}
+    .qm.dk .tc{background:rgba(255,255,255,.04)}.qm.dk .qtop b{color:#7fb2ee}
     .qhead{font-size:11px;opacity:.65;padding:4px 8px 2px}
     .toast{position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);background:#323130;color:#fff;
       padding:7px 14px;border-radius:6px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
@@ -628,8 +751,8 @@
     if (!qRange || !qEditor) return;
     if (!state) await refresh();
     if (state.settings.backend === 'api' && !state.has_key) { showToast('Add an API key in Claude Settings, or switch to your Claude plan.', 4000); return; }
-    const range = qRange.cloneRange(), ed = qEditor;
-    const text = rangeText(range);
+    const range = clipRange(qRange.cloneRange(), qEditor), ed = qEditor;
+    const text = stripSig(rangeText(range));
     if (!text) return;
     showToast('Claude is working…');
     try {
@@ -643,41 +766,43 @@
     }
   }
 
-  const item = (label, fn) => { const b = el('button', { className: 'qi', textContent: label }); b.onclick = fn; return b; };
-  const pair = (label, more, less, moreLabel, lessLabel) => {
-    const m = el('button', { className: 'qs', textContent: moreLabel || 'More' }); m.onclick = () => quick(more);
-    const l = el('button', { className: 'qs', textContent: lessLabel || 'Less' }); l.onclick = () => quick(less);
-    return el('div', { className: 'qrow' }, el('span', { textContent: label }), m, l);
+  const item = (label, fn, ico) => { const b = el('button', { className: 'qi' }, el('span', { className: 'qic', textContent: ico || '' }), el('span', { textContent: label })); b.onclick = fn; return b; };
+  const tchip = (label, fn, cls) => { const b = el('button', { className: 'tc' + (cls ? ' ' + cls : ''), textContent: label }); b.onclick = fn; return b; };
+  const seg = (label, more, less, moreLabel, lessLabel) => {
+    const l = el('button', { className: 'sg', textContent: lessLabel || '−', title: 'Less ' + label.toLowerCase() }); l.onclick = () => quick(less);
+    const m = el('button', { className: 'sg', textContent: moreLabel || '+', title: 'More ' + label.toLowerCase() }); m.onclick = () => quick(more);
+    return el('div', { className: 'sgrow' }, el('span', { textContent: label }), el('span', { className: 'sgs' }, l, m));
   };
   // One menu for everything: selection edits (when text is selected) and the Claude email actions.
   function buildMenu(hasSel) {
     const tones = (state && state.tones) || [];
-    const parts = [];
+    const close = el('button', { className: 'qx', textContent: '✕', title: 'Close (Esc)' }); close.onclick = hideQuick;
+    const selAll = el('button', { className: 'qsa', textContent: 'Select all', title: 'Select your message text (never the signature)' });
+    selAll.onclick = () => { const ed = qEditor && document.contains(qEditor) ? qEditor : currentEditor(); if (!selectBody(ed)) { showToast('Open a reply or new message first.', 3000); return; } qRange = savedRange.cloneRange(); qEditor = ed; buildMenu(true); };
+    const parts = [el('div', { className: 'qtop' }, el('b', { textContent: '✦ Claude' }), el('span', { className: 'qsp' }), selAll, close)];
     if (hasSel) {
       parts.push(
-        el('div', { className: 'qhead', textContent: 'Rewrite selection' }),
-        ...tones.map(([id, label]) => item(label, () => quick('rewrite', id))),
-        el('div', { className: 'qsep' }),
-        item('Fix grammar', () => quick('grammar')),
-        item('Make checklist', () => quick('checklist')),
-        el('div', { className: 'qsep' }),
-        pair('Direct', 'more_direct', 'less_direct'),
-        pair('Vague', 'more_vague', 'less_vague'),
-        pair('Relaxed', 'more_relaxed', 'less_relaxed'),
-        pair('Length', 'more_short', 'more_long', 'Shorter', 'Longer'),
+        el('div', { className: 'qhead', textContent: 'Rewrite as' }),
+        el('div', { className: 'tgrid' }, ...tones.map(([id, label]) => tchip(label.replace(/ \(default\)$/, ''), () => quick('rewrite', id), id === ((state && state.settings.tone) || 'C') ? 'def' : ''))),
+        el('div', { className: 'tgrid' },
+          tchip('✓ Fix grammar', () => quick('grammar'), 'act'), tchip('☰ Checklist', () => quick('checklist'), 'act')),
+        el('div', { className: 'qhead', textContent: 'Adjust' }),
+        seg('Direct', 'more_direct', 'less_direct'), seg('Specific', 'less_vague', 'more_vague'),
+        seg('Relaxed', 'more_relaxed', 'less_relaxed'), seg('Length', 'more_long', 'more_short', 'Longer', 'Shorter'),
         el('div', { className: 'qsep' })
       );
+    } else {
+      parts.push(el('div', { className: 'qnote', textContent: 'Select text in a message, or click Select all, to rewrite it.' }));
     }
     parts.push(
       el('div', { className: 'qhead', textContent: 'This email' }),
-      item('Summarize', () => { hideQuick(); askChat('Summarize the open email or thread: the key points, what is being asked of me, deadlines, and any amounts or dates. Keep it short.'); }),
-      item('List action items', () => { hideQuick(); askChat('Read the open email or thread and list my action items with owners and deadlines.'); }),
-      item('Draft a reply', () => { hideQuick(); askChat('Read the open email and draft a reply from me in the C tone.'); }),
-      item('Open chat', () => { hideQuick(); panel.hidden = false; showChat(true); })
+      item('Summarize', () => { hideQuick(); askChat('Summarize the open email or thread: the key points, what is being asked of me, deadlines, and any amounts or dates. Keep it short.'); }, '≡'),
+      item('Action items', () => { hideQuick(); askChat('Read the open email or thread and list my action items with owners and deadlines.'); }, '☐'),
+      item('Draft a reply', () => { hideQuick(); askChat('Read the open email and draft a reply from me in the C tone.'); }, '↩'),
+      item('Open chat', () => { hideQuick(); panel.hidden = false; showChat(true); }, '💬')
     );
     qm.replaceChildren(...parts);
-  }
-  function placeMenu(r) {
+  }  function placeMenu(r) {
     qm.hidden = false;
     qm.classList.remove('qin'); void qm.offsetWidth; qm.classList.add('qin');
     const h = qm.offsetHeight, w = qm.offsetWidth;
@@ -752,7 +877,7 @@
       b.insertAdjacentElement('afterend', mine);
     });
   }
-  setInterval(swapCopilot, 1500);
+  setInterval(swapCopilot, 3000);
 
   // ---------- Attachments: Zip / Save to a OneDrive folder / Rename & save ----------
   // Sits next to Outlook's own "Download all" (shown when a message has several attachments).
@@ -921,7 +1046,7 @@
         chain += ' ^' + a.tagName + ' role=' + a.getAttribute('role') + ' aria=' + (a.getAttribute('aria-label') || '').slice(0, 50) +
           ' btns=' + [...a.querySelectorAll('button,[role="button"]')].slice(0, 6).map((b) => (b.getAttribute('aria-label') || b.textContent.trim()).slice(0, 30)).join('/');
       }
-      invoke('debug_log', { msg: 'attach hits ' + sig + ' || related buttons: ' + near + ' || file nodes: ' + files + ' || chain: ' + chain }).catch(() => {});
+      if (localStorage.getItem('claudeDesk.debug') === '1') invoke('debug_log', { msg: 'attach hits ' + sig + ' || related buttons: ' + near + ' || file nodes: ' + files + ' || chain: ' + chain }).catch(() => {});
     }
     hits.forEach((b) => {
       const next = b.nextElementSibling;
@@ -967,7 +1092,7 @@
       attachTimer = setTimeout(() => { attachTimer = null; mountAttachBars(); }, 400);
     }).observe(document.body, { childList: true, subtree: true });
   })();
-  setInterval(mountAttachBars, 1500);
+  setInterval(mountAttachBars, 4000);
   try {
     window.__TAURI__.event.listen('attach-status', (e) => {
       const [ok, msg] = e.payload;
@@ -975,7 +1100,14 @@
     });
   } catch (_) {}
 
-  // ---------- Saved searches: build a search from parts, save it, run it, newest first ----------
+  // Keys typed in our own boxes stay there (Outlook's shortcuts never see them); Enter/Escape/arrows reach our handlers.
+  if (!window.__claudeKeyGuard) {
+    window.__claudeKeyGuard = true;
+    ['keydown', 'keypress', 'keyup'].forEach((t) => window.addEventListener(t, (e) => {
+      const p = e.composedPath();
+      if (p[0] && p[0].tagName === 'INPUT' && p.some((n) => n.dataset && n.dataset.claudeAttach)) { e.stopImmediatePropagation(); if (t === 'keydown' && p[0].__onKey) p[0].__onKey(e); }
+    }, true));
+  }  // ---------- Saved searches: build a search from parts, save it, run it, newest first ----------
   const SKEY = 'claudeDesk.savedSearches';
   const loadSaved = () => { try { return JSON.parse(localStorage.getItem(SKEY)) || []; } catch (_) { return []; } };
   const storeSaved = (l) => localStorage.setItem(SKEY, JSON.stringify(l));
@@ -1025,7 +1157,10 @@
   const newestFirst = () => localStorage.getItem('claudeDesk.newestFirst') !== '0';
   function applyNewestFirst() {
     if (!document.body) return;
-    const heads = [...document.querySelectorAll('div,span,h2,h3')].filter((n) => n.childElementCount === 0 && /^\s*Top results\s*$/i.test(n.textContent));
+    const lb = document.querySelector('[role="listbox"]');
+    if (!lb) return;
+    const scope = lb.parentElement || lb;
+    const heads = [...scope.querySelectorAll('div,span,h2,h3')].filter((n) => n.childElementCount === 0 && /^\s*Top results\s*$/i.test(n.textContent));
     heads.forEach((h) => {
       // Climb to the list row that holds the header, then hide rows until "All results".
       let row = h;
@@ -1037,7 +1172,7 @@
       }
     });
   }
-  setInterval(applyNewestFirst, 800);
+  setInterval(applyNewestFirst, 1200);
 
   const RKEY = 'claudeDesk.recentSearches';
   const loadRecent = () => { try { return JSON.parse(localStorage.getItem(RKEY)) || []; } catch (_) { return []; } };
@@ -1082,7 +1217,24 @@
     .it .n i{display:block;font-style:normal;color:#8a99ad;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .ic{color:#8a99ad;width:14px;text-align:center}.x{color:#a3b0c2;padding:2px 5px;border-radius:4px;opacity:0}.it:hover .x{opacity:1}.x:hover{color:#c4314b;background:#fde7ea}
     .empty2{color:#8a99ad;padding:4px 8px 8px}
-    input[type=checkbox]{accent-color:#0b5cad}`;
+    input[type=checkbox]{accent-color:#0b5cad}
+    .dark.btn{background:transparent;border-color:rgba(255,255,255,.16);color:#d3d9e3}
+    .dark.btn:hover{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.32)}
+    .dark.btn.ico{font-size:14px;padding:0 9px}
+    .pop.dark{background:#141518;border-color:#2a2d33;color:#e4e8ef;box-shadow:0 18px 48px rgba(0,0,0,.7)}
+    .pop.oled{background:#000;border-color:#1f2125}.pop.oled .main,.pop.oled input.f,.pop.oled .q{background:#0b0b0c}
+    .pop.dark .top,.pop.dark .acts{border-color:#1c1e21}
+    .pop.dark .main{background:#121316;border-color:#2c2f34}.pop.dark .main:focus-within{background:#141518;border-color:#3d7fd0;box-shadow:0 0 0 3px rgba(61,127,208,.18)}
+    .pop.dark .main input,.pop.dark input.f{color:#e4e8ef;background:transparent}
+    .pop.dark input.f,.pop.dark .filter{background:#121316;border-color:#2c2f34;color:#e4e8ef}
+    .pop.dark .chip{background:transparent;border-color:#2c2f34;color:#c4ccd8}.pop.dark .chip:hover{background:#17191c}
+    .pop.dark .chip.on{background:#2563b8;border-color:#2563b8;color:#fff}
+    .pop.dark .q{background:#121316;color:#7fb2ee}.pop.dark .it{border-color:#17191c}
+    .pop.dark .it:hover,.pop.dark .it.sel{background:#16181c}
+    .pop.dark .btn{background:transparent;border-color:#2c2f34;color:#d3d9e3}.pop.dark .btn:hover{background:#17191c}
+    .pop.dark .go{background:#2563b8;border-color:#2563b8;color:#fff}.pop.dark .ai{border-color:#4b3a72;color:#c5b2f0}
+    .pop.dark .mb{background:#1d2430;color:#b9c6d8}.pop.dark .mb.nmb{background:#33240c;color:#f0c27a}
+    .pop.dark .bw{background:#12301c;color:#7fd49a}.pop.dark .body,.pop.dark .det{border-color:#1c1e21}`;
   const sBtn = el('button', { className: 'btn', textContent: '⌕ Searches', title: 'Search mail by person, subject, file type and date; save searches' });
   const sPop = el('div', { className: 'pop' });
   sPop.style.display = 'none';
@@ -1205,6 +1357,177 @@
   }
   setInterval(placeSearchBtn, 1000);
   addEventListener('resize', placeSearchBtn);
+
+  // ---------- Quick search: live popup over the NMB + NAF backups (borrower first), Enter = live mailbox, Ask Claude ----------
+  const qHost = document.createElement('div');
+  qHost.dataset.claudeSearch = '1';
+  qHost.dataset.claudeAttach = '1';
+  qHost.style.cssText = 'position:fixed;z-index:2147483646;top:0;left:0';
+  const qr = qHost.attachShadow({ mode: 'open' });
+  const qst = document.createElement('style');
+  qst.textContent = `*{box-sizing:border-box;font:12.5px "Segoe UI",system-ui,sans-serif}
+    .btn{height:28px;border:1px solid #c9d4e2;border-radius:6px;background:#fff;color:#1b2a3d;padding:0 11px;cursor:pointer;transition:background .12s,border-color .12s;white-space:nowrap}
+    .btn:hover{background:#eef3f9;border-color:#9fb3cc}.go{background:#0b5cad;border-color:#0b5cad;color:#fff;font-weight:600}.go:hover{background:#0a4f95}
+    .ai{border-color:#c8b6e8;color:#5b3aa6}.ai:hover{background:#f4effc;border-color:#a68bd6}
+    .pop{position:fixed;width:620px;max-height:78vh;display:flex;flex-direction:column;background:#fff;border:1px solid #d5dde8;border-radius:12px;color:#1b2a3d;
+      box-shadow:0 18px 48px rgba(16,32,56,.22),0 2px 6px rgba(16,32,56,.08);overflow:hidden;animation:sp .12s cubic-bezier(.2,.8,.2,1)}
+    @keyframes sp{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+    .top{padding:12px 12px 8px;border-bottom:1px solid #edf1f6}
+    .main{display:flex;align-items:center;gap:8px;border:1.5px solid #c9d4e2;border-radius:9px;padding:0 10px;height:40px;background:#fbfcfe}
+    .main:focus-within{border-color:#0b5cad;background:#fff;box-shadow:0 0 0 3px rgba(11,92,173,.12)}
+    .main span{color:#6b7c93;font-size:15px}.main input{flex:1;border:0;background:transparent;height:36px;font-size:14.5px;outline:none;color:#1b2a3d}
+    .row{display:flex;gap:8px;align-items:center;margin-top:8px}.row .st{flex:1;color:#6b7c93;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .list{overflow:auto;padding:4px 6px 8px;flex:1}
+    .it{padding:8px 9px;border-radius:8px;cursor:pointer;transition:background .1s;border-bottom:1px solid #f1f4f8}
+    .it:hover,.it.sel{background:#eef3f9}
+    .l1{display:flex;gap:8px;align-items:baseline}.l1 b{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .l1 .dt{color:#8a99ad;font-size:11px;white-space:nowrap}
+    .l2{display:flex;gap:6px;align-items:center;margin-top:2px;color:#55677e;font-size:11.5px;white-space:nowrap;overflow:hidden}
+    .l3{color:#8a99ad;font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .mb{font-size:10px;font-weight:700;padding:1px 6px;border-radius:9px;background:#e8eef6;color:#33475f}.mb.nmb{background:#fff1dc;color:#8a5300}
+    .bw{font-size:10.5px;padding:1px 7px;border-radius:9px;background:#e6f4ea;color:#1e6b34;font-weight:600}
+    .empty{color:#8a99ad;padding:14px 10px}
+    .det{overflow:auto;padding:12px 14px;flex:1}.det h3{font:600 14px "Segoe UI",sans-serif;margin:6px 0 8px}
+    .meta{color:#55677e;font-size:11.5px;line-height:1.6}.body{white-space:pre-wrap;margin-top:10px;line-height:1.5;border-top:1px solid #edf1f6;padding-top:10px}
+    .ex{color:#5b3aa6;font-size:11.5px;margin-top:6px}
+    .tg{height:24px;border:1px solid #c9d4e2;border-radius:12px;background:transparent;color:#6b7c93;padding:0 10px;cursor:pointer;font-size:11.5px;font-weight:600;transition:all .12s}
+    .tg.on{background:#0b5cad;border-color:#0b5cad;color:#fff}
+    .pop.dark .tg{border-color:#2c2f34;color:#8c95a3}.pop.dark .tg.on{background:#2563b8;border-color:#2563b8;color:#fff}
+    .dark.btn{background:transparent;border-color:rgba(255,255,255,.16);color:#d3d9e3}
+    .dark.btn:hover{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.32)}
+    .dark.btn.ico{font-size:14px;padding:0 9px}
+    .pop.dark{background:#141518;border-color:#2a2d33;color:#e4e8ef;box-shadow:0 18px 48px rgba(0,0,0,.7)}
+    .pop.oled{background:#000;border-color:#1f2125}.pop.oled .main,.pop.oled input.f,.pop.oled .q{background:#0b0b0c}
+    .pop.dark .top,.pop.dark .acts{border-color:#1c1e21}
+    .pop.dark .main{background:#121316;border-color:#2c2f34}.pop.dark .main:focus-within{background:#141518;border-color:#3d7fd0;box-shadow:0 0 0 3px rgba(61,127,208,.18)}
+    .pop.dark .main input,.pop.dark input.f{color:#e4e8ef;background:transparent}
+    .pop.dark input.f,.pop.dark .filter{background:#121316;border-color:#2c2f34;color:#e4e8ef}
+    .pop.dark .chip{background:transparent;border-color:#2c2f34;color:#c4ccd8}.pop.dark .chip:hover{background:#17191c}
+    .pop.dark .chip.on{background:#2563b8;border-color:#2563b8;color:#fff}
+    .pop.dark .q{background:#121316;color:#7fb2ee}.pop.dark .it{border-color:#17191c}
+    .pop.dark .it:hover,.pop.dark .it.sel{background:#16181c}
+    .pop.dark .btn{background:transparent;border-color:#2c2f34;color:#d3d9e3}.pop.dark .btn:hover{background:#17191c}
+    .pop.dark .go{background:#2563b8;border-color:#2563b8;color:#fff}.pop.dark .ai{border-color:#4b3a72;color:#c5b2f0}
+    .pop.dark .mb{background:#1d2430;color:#b9c6d8}.pop.dark .mb.nmb{background:#33240c;color:#f0c27a}
+    .pop.dark .bw{background:#12301c;color:#7fd49a}.pop.dark .body,.pop.dark .det{border-color:#1c1e21}`;
+  const qBtn = el('button', { className: 'btn ico', textContent: '⚡', title: 'Quick search old NMB + NAF email, borrower first (Ctrl+Shift+F)' });
+  const qPop = el('div', { className: 'pop' });
+  qPop.style.display = 'none';
+  const qIn = el('input', { placeholder: 'Borrower, name, email, subject…  (Enter = search live mailbox too)' });
+  const qSt = el('span', { className: 'st', textContent: '' });
+  const qEx = el('div', { className: 'ex' });
+  const qLive = el('button', { className: 'btn go', textContent: 'Search live mailbox ↵', title: 'Run these words in Outlook for current email' });
+  const qAsk = el('button', { className: 'btn ai', textContent: '✨ Ask Claude', title: 'Describe what you want in plain English; Claude builds the search' });
+  const qList = el('div', { className: 'list' });
+  // Which backups to search: NAF and NMB toggles (remembered).
+  const qScope = { naf: localStorage.getItem('claudeDesk.qNaf') !== '0', nmb: localStorage.getItem('claudeDesk.qNmb') !== '0' };
+  const scopeBtn = (k, label) => { const b = el('button', { className: 'tg', textContent: label, title: 'Include ' + label + ' email (click to toggle)' }); b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { qScope[k] = !qScope[k]; if (!qScope.naf && !qScope.nmb) qScope[k === 'naf' ? 'nmb' : 'naf'] = true; localStorage.setItem('claudeDesk.qNaf', qScope.naf ? '1' : '0'); localStorage.setItem('claudeDesk.qNmb', qScope.nmb ? '1' : '0'); drawScope(); qSearch(qIn.value); qIn.focus(); }; return b; };
+  const tNaf = scopeBtn('naf', 'NAF'), tNmb = scopeBtn('nmb', 'NMB');
+  const drawScope = () => { tNaf.classList.toggle('on', qScope.naf); tNmb.classList.toggle('on', qScope.nmb); };
+  drawScope();
+  const scoped = (t) => (qScope.naf && qScope.nmb) ? t : (t + ' ' + (qScope.naf ? 'naf' : 'nmb'));
+  qPop.append(el('div', { className: 'top' }, el('div', { className: 'main' }, el('span', { textContent: '⚡' }), qIn),
+    el('div', { className: 'row' }, tNaf, tNmb, qSt, qAsk, qLive), qEx), qList);
+  qr.append(qst, qBtn, qPop);
+  let qTimer = null, qSeq = 0, qHits = [], qSel = -1;
+  const shortMb = (m) => /nmb/i.test(m) ? 'NMB' : /naf/i.test(m) ? 'NAF' : (m || '').split('@')[0];
+  const fmtD = (d) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || ''); return m ? (+m[2]) + '/' + (+m[3]) + '/' + m[1] : (d || ''); };
+  function drawHits(res) {
+    qHits = res.hits || []; qSel = -1;
+    const mbs = (res.mailboxes || []).map(shortMb).join(' + ');
+    qSt.textContent = res.error ? res.error : (qIn.value.trim() ? (res.total + ' match' + (res.total === 1 ? '' : 'es') + ' in ' + mbs + ' backups' + (res.total > qHits.length ? ' (top ' + qHits.length + ')' : '')) : 'Searching ' + (mbs || 'backups') + ' · borrower matches first');
+    if (!qHits.length) { qList.replaceChildren(el('div', { className: 'empty', textContent: qIn.value.trim() ? 'No matches in the backups. Press Enter to search the live mailbox.' : 'Start typing a borrower or name.' })); return; }
+    qList.replaceChildren(...qHits.map((h, i) => {
+      const mb = shortMb(h.mailbox);
+      const it = el('div', { className: 'it' },
+        el('div', { className: 'l1' }, el('span', { className: 'mb' + (mb === 'NMB' ? ' nmb' : ''), textContent: mb }), el('b', { textContent: h.subject || '(no subject)' }), el('span', { className: 'dt', textContent: fmtD(h.date) })),
+        el('div', { className: 'l2' }, ...(h.borrower ? [el('span', { className: 'bw', textContent: h.borrower })] : []),
+          el('span', { textContent: h.from + ' · ' + h.folder + (h.attachments ? ' · 📎' : '') })),
+        el('div', { className: 'l3', textContent: h.snippet }));
+      it.onclick = () => openHit(i);
+      return it;
+    }));
+  }
+  async function qSearch(text) {
+    const my = ++qSeq;
+    try {
+      const res = await invoke('archive_search', { q: text.trim() ? scoped(text) : text });
+      if (my !== qSeq) return;
+      drawHits(res);
+      if (res.error && /^Loading/.test(res.error)) setTimeout(() => { if (my === qSeq) qSearch(text); }, 1200);
+    } catch (e) { if (my === qSeq) qSt.textContent = 'Search failed: ' + (e.message || e); }
+  }
+  async function openHit(i) {
+    const h = qHits[i]; if (!h) return;
+    const m = await invoke('archive_get', { id: h.id }).catch(() => null);
+    if (!m) return;
+    const back = el('button', { className: 'btn', textContent: '← Results' });
+    back.onclick = () => drawHits({ hits: qHits, total: qHits.length, mailboxes: [] , error: null });
+    const find = el('button', { className: 'btn', textContent: 'Find in live mailbox' });
+    find.onclick = () => { hideQ(); runSearch('subject:' + quote(m.subject.replace(/^(re|fw|fwd):\s*/i, '').slice(0, 80))); };
+    qList.replaceChildren(el('div', { className: 'det' },
+      el('div', { className: 'row' }, back, find),
+      el('h3', { textContent: m.subject || '(no subject)' }),
+      el('div', { className: 'meta' },
+        el('div', { textContent: shortMb(m.mailbox) + ' backup · ' + m.folder + ' · ' + fmtD(m.date) }),
+        el('div', { textContent: 'From: ' + m.from }), el('div', { textContent: 'To: ' + m.to }),
+        ...(m.borrower ? [el('div', { textContent: 'Borrower: ' + m.borrower })] : []),
+        ...(m.attachments ? [el('div', { textContent: '📎 ' + m.attachments })] : [])),
+      el('div', { className: 'body', textContent: m.body })));
+  }
+  const hideQ = () => { qPop.style.display = 'none'; };
+  function showQ() {
+    const r = qBtn.getBoundingClientRect();
+    // qPop sits inside qHost, which is already moved next to the button: subtract that offset, keep it on screen.
+    const h = qHost.getBoundingClientRect(), w = Math.min(620, innerWidth - 16);
+    qPop.style.width = w + 'px';
+    qPop.style.left = (Math.max(8, Math.min(r.left - 200, innerWidth - w - 8)) - h.left) + 'px'; qPop.style.top = (r.bottom + 6 - h.top) + 'px';
+    qPop.style.display = 'flex'; qIn.focus(); qIn.select(); qSearch(qIn.value);
+  }
+  const liveSearch = () => { const t = qIn.value.trim(); if (!t) return; hideQ(); runSearch(t); };
+  qIn.oninput = () => { clearTimeout(qTimer); qEx.textContent = ''; qTimer = setTimeout(() => qSearch(qIn.value), 110); };
+  qIn.__onKey = (e) => {
+    if (e.key === 'Escape') hideQ();
+    else if (e.key === 'Enter' && (e.ctrlKey || e.altKey)) askClaude();
+    else if (e.key === 'Enter') { if (qSel >= 0) openHit(qSel); else liveSearch(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...qList.querySelectorAll('.it')]; if (!items.length) return;
+      qSel = Math.max(0, Math.min(items.length - 1, qSel + (e.key === 'ArrowDown' ? 1 : -1)));
+      items.forEach((n, i) => n.classList.toggle('sel', i === qSel)); items[qSel].scrollIntoView({ block: 'nearest' });
+      e.preventDefault();
+    }
+  };
+  async function askClaude() {
+    const t = qIn.value.trim();
+    if (!t) { qEx.textContent = 'Type what you are looking for, e.g. "Rizzolo bank statements since September".'; return; }
+    qAsk.disabled = true; qEx.textContent = '✨ Claude is building the search…';
+    try {
+      const raw = await invoke('claude_search', { question: t });
+      const j = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+      qEx.textContent = '✨ ' + (j.explain || 'Search') + (j.outlook ? '  ·  Outlook: ' + j.outlook : '');
+      if (j.archive) { qSeq++; const res = await invoke('archive_search', { q: scoped(j.archive) }); drawHits(res); }
+      if (j.outlook) runSearch(j.outlook);
+    } catch (e) { qEx.textContent = 'Claude search failed: ' + (e.message || e); }
+    finally { qAsk.disabled = false; }
+  }
+  qAsk.onclick = askClaude;
+  qLive.onclick = liveSearch;
+  qBtn.onclick = () => { if (qPop.style.display !== 'none') hideQ(); else showQ(); };
+  document.addEventListener('mousedown', (e) => { if (!e.composedPath().includes(qHost)) hideQ(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); e.stopPropagation(); if (qPop.style.display !== 'none') hideQ(); else showQ(); }
+  }, true);
+  function placeQuickBtn() {
+    if (!document.body) return;
+    if (!qHost.isConnected) document.body.appendChild(qHost);
+    if (sHost.style.display === 'none' || !sBtn.isConnected) { qHost.style.display = 'none'; return; }
+    const r = sBtn.getBoundingClientRect();
+    qHost.style.display = '';
+    qHost.style.left = (r.right + 6) + 'px';
+    qHost.style.top = r.top + 'px';
+  }
+  setInterval(placeQuickBtn, 1000);
+  addEventListener('resize', placeQuickBtn);
 
   const mount = () => { if (document.body && !document.getElementById('claude-host')) document.body.appendChild(host); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();

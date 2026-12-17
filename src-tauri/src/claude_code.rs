@@ -145,3 +145,40 @@ fn call_inner(work_dir: &Path, model: &str, system: &str, user: &str, read_dir: 
     }
     Ok(result)
 }
+
+/// Like `call`, but streams the reply: `on_text` gets each new piece of text as Claude writes it.
+pub fn call_streaming(work_dir: &Path, model: &str, system: &str, user: &str, mut on_text: impl FnMut(&str)) -> Result<String, String> {
+    use std::io::BufRead;
+    let prompt_file = work_dir.join("system-prompt.txt");
+    std::fs::write(&prompt_file, system).map_err(|e| e.to_string())?;
+    let mut child = command(work_dir)
+        .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", ""])
+        .args(["--model", alias(model), "--system-prompt-file"]).arg(&prompt_file)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Claude Code isn't installed on this PC. Install it, run `claude` once to sign in, then try again.".to_string())?;
+    child.stdin.take().unwrap().write_all(user.as_bytes()).map_err(|e| e.to_string())?;
+    let mut streamed = String::new();
+    let mut result: Option<(String, bool)> = None;
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        match v["type"].as_str() {
+            Some("stream_event") => if let Some(t) = v["event"]["delta"]["text"].as_str() {
+                if v["event"]["delta"]["type"] == "text_delta" { streamed.push_str(t); on_text(t); }
+            },
+            Some("result") => result = Some((v["result"].as_str().unwrap_or("").trim().to_string(), v["is_error"] == true)),
+            _ => {}
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    match result {
+        Some((r, false)) if !r.is_empty() => Ok(r),
+        Some((r, _)) if !r.is_empty() => Err(r),
+        _ if !streamed.trim().is_empty() => Ok(streamed.trim().to_string()),
+        _ => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(if err.to_lowercase().contains("login") { "Claude Code isn't signed in on this PC. Open a terminal, run `claude`, and sign in.".into() }
+                else { format!("Claude Code failed: {}", err.trim().chars().take(300).collect::<String>()) })
+        }
+    }
+}

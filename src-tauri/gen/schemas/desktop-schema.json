@@ -177,6 +177,24 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the archive_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-archive-get",
+          "markdownDescription": "Enables the archive_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the archive_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-archive-reload",
+          "markdownDescription": "Enables the archive_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the archive_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-archive-search",
+          "markdownDescription": "Enables the archive_search command without any pre-configured scope."
+        },
+        {
           "description": "Enables the attach_arm command without any pre-configured scope.",
           "type": "string",
           "const": "allow-attach-arm",
@@ -213,10 +231,46 @@
           "markdownDescription": "Enables the claude_save_settings command without any pre-configured scope."
         },
         {
+          "description": "Enables the claude_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-claude-search",
+          "markdownDescription": "Enables the claude_search command without any pre-configured scope."
+        },
+        {
           "description": "Enables the claude_state command without any pre-configured scope.",
           "type": "string",
           "const": "allow-claude-state",
           "markdownDescription": "Enables the claude_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the claude_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-claude-toggle",
+          "markdownDescription": "Enables the claude_toggle command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-file",
+          "markdownDescription": "Enables the cloud_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_folders_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-folders-set",
+          "markdownDescription": "Enables the cloud_folders_set command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_next command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-next",
+          "markdownDescription": "Enables the cloud_next command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cloud_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cloud-result",
+          "markdownDescription": "Enables the cloud_result command without any pre-configured scope."
         },
         {
           "description": "Enables the debug_log command without any pre-configured scope.",
@@ -279,6 +333,36 @@
           "markdownDescription": "Enables the tabs_get command without any pre-configured scope."
         },
         {
+          "description": "Enables the theme_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-theme-get",
+          "markdownDescription": "Enables the theme_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the theme_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-theme-set",
+          "markdownDescription": "Enables the theme_set command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the archive_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-archive-get",
+          "markdownDescription": "Denies the archive_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the archive_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-archive-reload",
+          "markdownDescription": "Denies the archive_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the archive_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-archive-search",
+          "markdownDescription": "Denies the archive_search command without any pre-configured scope."
+        },
+        {
           "description": "Denies the attach_arm command without any pre-configured scope.",
           "type": "string",
           "const": "deny-attach-arm",
@@ -315,10 +399,46 @@
           "markdownDescription": "Denies the claude_save_settings command without any pre-configured scope."
         },
         {
+          "description": "Denies the claude_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-claude-search",
+          "markdownDescription": "Denies the claude_search command without any pre-configured scope."
+        },
+        {
           "description": "Denies the claude_state command without any pre-configured scope.",
           "type": "string",
           "const": "deny-claude-state",
           "markdownDescription": "Denies the claude_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the claude_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-claude-toggle",
+          "markdownDescription": "Denies the claude_toggle command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-file",
+          "markdownDescription": "Denies the cloud_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_folders_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-folders-set",
+          "markdownDescription": "Denies the cloud_folders_set command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_next command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-next",
+          "markdownDescription": "Denies the cloud_next command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cloud_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cloud-result",
+          "markdownDescription": "Denies the cloud_result command without any pre-configured scope."
         },
         {
           "description": "Denies the debug_log command without any pre-configured scope.",
@@ -379,6 +499,18 @@
           "type": "string",
           "const": "deny-tabs-get",
           "markdownDescription": "Denies the tabs_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the theme_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-theme-get",
+          "markdownDescription": "Denies the theme_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the theme_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-theme-set",
+          "markdownDescription": "Denies the theme_set command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

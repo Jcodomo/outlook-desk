@@ -157,9 +157,10 @@ pub fn open_at(app: &AppHandle, url: Url, inject: &'static str, index: Option<us
         });
     // Start off-screen; layout() moves it into place if it is the active tab.
     crate::log(&format!("open tab {label}"));
-    window
+    let wv = window
         .add_child(builder, LogicalPosition::new(-20000.0, BAR_HEIGHT), LogicalSize::new(1200.0, 800.0))
         .map_err(|e| e.to_string())?;
+    crate::ctxmenu::attach(&wv);
     layout(&window);
     emit(app);
     Ok(label)

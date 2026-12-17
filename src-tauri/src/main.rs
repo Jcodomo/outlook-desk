@@ -5,6 +5,8 @@ mod attachments;
 mod claude_code;
 mod tabs;
 mod cloud;
+mod archive;
+mod ctxmenu;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -102,7 +104,7 @@ fn claude_open_tone_folder(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn claude_run(app: AppHandle, action: String, tone: String, text: String, instruction: String) -> Result<String, String> {
+async fn claude_run(app: AppHandle, webview: tauri::Webview, action: String, tone: String, text: String, instruction: String) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("There is no text to work with.".into());
     }
@@ -118,7 +120,10 @@ async fn claude_run(app: AppHandle, action: String, tone: String, text: String, 
         claude::call(&key, &settings.model, &system, &user).await
     } else {
         let dir = config_dir(&app);
-        tauri::async_runtime::spawn_blocking(move || claude_code::call(&dir, &settings.model, &system, &user))
+        // Stream the reply to the page that asked, so the text appears as Claude writes it.
+        let (app2, label) = (app.clone(), webview.label().to_string());
+        tauri::async_runtime::spawn_blocking(move || claude_code::call_streaming(&dir, &settings.model, &system, &user,
+            |t| { use tauri::Emitter; let _ = app2.emit_to(label.as_str(), "claude-delta", t); }))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -288,6 +293,87 @@ fn instance_mode_set(mode: String) -> Result<(), String> {
     }
 }
 
+// ---------- Theme (Light / Dark / OLED), chosen in the tab bar, applied in every tab ----------
+
+#[tauri::command]
+fn theme_get(app: AppHandle) -> String {
+    std::fs::read_to_string(config_dir(&app).join("theme.txt")).map(|s| s.trim().to_string()).ok()
+        .filter(|s| matches!(s.as_str(), "light" | "dark" | "oled")).unwrap_or_else(|| "dark".into())
+}
+
+#[tauri::command]
+fn theme_set(app: AppHandle, mode: String) -> Result<(), String> {
+    if !matches!(mode.as_str(), "light" | "dark" | "oled") { return Err("unknown theme".into()); }
+    std::fs::write(config_dir(&app).join("theme.txt"), &mode).map_err(|e| e.to_string())?;
+    use tauri::Emitter;
+    app.emit("theme", mode).map_err(|e| e.to_string())
+}
+
+/// The tab bar's Claude button opens or closes the Claude panel in the active Outlook tab.
+#[tauri::command]
+fn claude_toggle(app: AppHandle) -> Result<(), String> {
+    use tauri::Emitter;
+    let active = tabs::snapshot(&app).active;
+    app.emit_to(active.as_str(), "claude-toggle", ()).map_err(|e| e.to_string())
+}
+// ---------- Quick search over mailbox backups, and Ask Claude search ----------
+
+#[tauri::command]
+async fn archive_search(q: String) -> archive::SearchResult {
+    tauri::async_runtime::spawn_blocking(move || archive::search(&q, 60)).await.unwrap_or_else(|_| archive::search("", 0))
+}
+
+#[tauri::command]
+fn archive_get(id: usize) -> Option<archive::Full> {
+    archive::get(id)
+}
+
+#[tauri::command]
+fn archive_reload() {
+    archive::reload();
+}
+
+/// Turn a plain-English request into an Outlook search plus keywords for the backup search.
+#[tauri::command]
+async fn claude_search(app: AppHandle, question: String) -> Result<String, String> {
+    if question.trim().is_empty() {
+        return Err("Type what you are looking for.".into());
+    }
+    let settings = load_settings(&app);
+    let today = chrono_today();
+    let system = format!("You turn a mortgage loan officer's plain-English request into email searches. Today is {today}. \
+Reply with one JSON object and nothing else: {{\"outlook\": \"...\", \"archive\": \"...\", \"explain\": \"...\"}}. \
+\"outlook\": an Outlook on the web search query. Use only these operators when they help: from:, to:, subject:, hasattachments:yes, attachmentnames:, received>=M/D/YYYY, received<=M/D/YYYY, and plain words or \\\"exact phrases\\\". Put a person's or borrower's name as plain words unless the request says who sent or received it. \
+\"archive\": 1-4 plain keywords for a simple all-words search of old backups (names first, no operators, no dates). \
+\"explain\": a few words describing the search. Never invent names, dates or details that are not in the request.");
+    let user = format!("Request: {}", question.trim());
+    if settings.backend == "api" {
+        let key = key_entry()?
+            .get_password()
+            .map_err(|_| "Add your Anthropic API key in Settings, or switch the connection to your Claude plan.".to_string())?;
+        claude::call(&key, &settings.model, &system, &user).await
+    } else {
+        let dir = config_dir(&app);
+        tauri::async_runtime::spawn_blocking(move || claude_code::call(&dir, &settings.model, &system, &user))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
+fn chrono_today() -> String {
+    // UTC date as M/D/YYYY (close enough for "since last month" style requests), no extra crates.
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{m}/{d}/{y}")
+}
 fn main() {
     let mut builder = tauri::Builder::default();
     if !multi_flag().exists() {
@@ -307,9 +393,11 @@ fn main() {
         .manage(cloud::CloudMutex::default())
         .invoke_handler(tauri::generate_handler![
             claude_state, claude_save_settings, claude_run, claude_chat, claude_connect, claude_open_tone_folder,
-            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, debug_log, onedrive_folders, attach_arm, cloud_next, cloud_file, cloud_result, cloud_folders_set, instance_mode_get, instance_mode_set
+            tabs_get, tab_select, tab_close, tab_new, tab_reopen, tab_duplicate, debug_log, onedrive_folders, attach_arm, cloud_next, cloud_file, cloud_result, cloud_folders_set, instance_mode_get, instance_mode_set,
+            archive_search, archive_get, archive_reload, claude_search, theme_get, theme_set, claude_toggle
         ])
         .setup(|app| {
+            archive::warm_up();
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Outlook Desk")
                 .inner_size(1280.0, 860.0)

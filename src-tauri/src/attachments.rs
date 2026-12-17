@@ -164,7 +164,18 @@ pub fn on_finished(app: &AppHandle, path: Option<PathBuf>, success: bool) {
             _ => None,
         }
     };
-    let Some(job) = job else { return };
+    let Some(job) = job else {
+        // An ordinary download (not one of our Save actions): open PDFs and documents right away.
+        if success {
+            if let Some(p) = path.filter(|p| p.is_file()) {
+                let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if matches!(ext.as_str(), "pdf" | "docx" | "doc" | "xlsx" | "xls" | "jpg" | "jpeg" | "png" | "txt" | "csv") {
+                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                }
+            }
+        }
+        return;
+    };
     let app = app.clone();
     std::thread::spawn(move || {
         let tab = job.tab.clone();

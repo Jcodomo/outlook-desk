@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "outlook-desk"
-version = "0.5.18"
+version = "0.5.29"
 dependencies = [
  "keyring",
  "reqwest 0.12.28",
@@ -2447,7 +2447,9 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "webview2-com",
  "window-vibrancy",
+ "windows",
  "zip",
 ]
 
